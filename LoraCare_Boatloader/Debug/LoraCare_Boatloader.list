@@ -1,0 +1,946 @@
+
+LoraCare_Boatloader.elf:     file format elf32-littlearm
+
+Sections:
+Idx Name          Size      VMA       LMA       File off  Algn
+  0 .isr_vector   00000138  08000000  08000000  00001000  2**0
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  1 .text         00000484  08000138  08000138  00001138  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, CODE
+  2 .rodata       00000000  080005bc  080005bc  00002008  2**0
+                  CONTENTS, ALLOC, LOAD, DATA
+  3 .ARM.extab    00000000  080005bc  080005bc  00002008  2**0
+                  CONTENTS, READONLY
+  4 .ARM          00000000  080005bc  080005bc  00002008  2**0
+                  CONTENTS, READONLY
+  5 .preinit_array 00000000  080005bc  080005bc  00002008  2**0
+                  CONTENTS, ALLOC, LOAD, DATA
+  6 .init_array   00000004  080005bc  080005bc  000015bc  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  7 .fini_array   00000004  080005c0  080005c0  000015c0  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  8 .data         00000008  20000000  080005c4  00002000  2**2
+                  CONTENTS, ALLOC, LOAD, DATA
+  9 .bss          00000020  20000008  080005cc  00002008  2**2
+                  ALLOC
+ 10 ._user_heap_stack 00000600  20000028  080005cc  00002028  2**0
+                  ALLOC
+ 11 .ARM.attributes 0000002a  00000000  00000000  00002008  2**0
+                  CONTENTS, READONLY
+ 12 .debug_info   00001e5c  00000000  00000000  00002032  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 13 .debug_abbrev 00000789  00000000  00000000  00003e8e  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 14 .debug_aranges 00000320  00000000  00000000  00004618  2**3
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 15 .debug_rnglists 00000243  00000000  00000000  00004938  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 16 .debug_macro  00016e40  00000000  00000000  00004b7b  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 17 .debug_line   0000296e  00000000  00000000  0001b9bb  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 18 .debug_str    00092241  00000000  00000000  0001e329  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 19 .comment      00000043  00000000  00000000  000b056a  2**0
+                  CONTENTS, READONLY
+ 20 .debug_frame  00000b18  00000000  00000000  000b05b0  2**2
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 21 .debug_line_str 00000056  00000000  00000000  000b10c8  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+
+Disassembly of section .text:
+
+08000138 <__do_global_dtors_aux>:
+ 8000138:	b510      	push	{r4, lr}
+ 800013a:	4c05      	ldr	r4, [pc, #20]	@ (8000150 <__do_global_dtors_aux+0x18>)
+ 800013c:	7823      	ldrb	r3, [r4, #0]
+ 800013e:	b933      	cbnz	r3, 800014e <__do_global_dtors_aux+0x16>
+ 8000140:	4b04      	ldr	r3, [pc, #16]	@ (8000154 <__do_global_dtors_aux+0x1c>)
+ 8000142:	b113      	cbz	r3, 800014a <__do_global_dtors_aux+0x12>
+ 8000144:	4804      	ldr	r0, [pc, #16]	@ (8000158 <__do_global_dtors_aux+0x20>)
+ 8000146:	f3af 8000 	nop.w
+ 800014a:	2301      	movs	r3, #1
+ 800014c:	7023      	strb	r3, [r4, #0]
+ 800014e:	bd10      	pop	{r4, pc}
+ 8000150:	20000008 	.word	0x20000008
+ 8000154:	00000000 	.word	0x00000000
+ 8000158:	080005a4 	.word	0x080005a4
+
+0800015c <frame_dummy>:
+ 800015c:	b508      	push	{r3, lr}
+ 800015e:	4b03      	ldr	r3, [pc, #12]	@ (800016c <frame_dummy+0x10>)
+ 8000160:	b11b      	cbz	r3, 800016a <frame_dummy+0xe>
+ 8000162:	4903      	ldr	r1, [pc, #12]	@ (8000170 <frame_dummy+0x14>)
+ 8000164:	4803      	ldr	r0, [pc, #12]	@ (8000174 <frame_dummy+0x18>)
+ 8000166:	f3af 8000 	nop.w
+ 800016a:	bd08      	pop	{r3, pc}
+ 800016c:	00000000 	.word	0x00000000
+ 8000170:	2000000c 	.word	0x2000000c
+ 8000174:	080005a4 	.word	0x080005a4
+
+08000178 <main>:
+static void stopForever(void) __attribute__((noreturn));
+
+/* ===================================================================================== */
+
+int main(void)
+{
+ 8000178:	b580      	push	{r7, lr}
+ 800017a:	b082      	sub	sp, #8
+ 800017c:	af00      	add	r7, sp, #0
+  Slot wanted = isButtonPressed() ? SLOT_B : SLOT_A;
+ 800017e:	f000 f867 	bl	8000250 <isButtonPressed>
+ 8000182:	4603      	mov	r3, r0
+ 8000184:	71fb      	strb	r3, [r7, #7]
+  Slot other  = (wanted == SLOT_A) ? SLOT_B : SLOT_A;
+ 8000186:	79fb      	ldrb	r3, [r7, #7]
+ 8000188:	2b00      	cmp	r3, #0
+ 800018a:	bf0c      	ite	eq
+ 800018c:	2301      	moveq	r3, #1
+ 800018e:	2300      	movne	r3, #0
+ 8000190:	b2db      	uxtb	r3, r3
+ 8000192:	71bb      	strb	r3, [r7, #6]
+
+  if (isImageValid(slotStartAddress(wanted))) jumpToImage(slotStartAddress(wanted));
+ 8000194:	79fb      	ldrb	r3, [r7, #7]
+ 8000196:	4618      	mov	r0, r3
+ 8000198:	f000 f8bc 	bl	8000314 <slotStartAddress>
+ 800019c:	4603      	mov	r3, r0
+ 800019e:	4618      	mov	r0, r3
+ 80001a0:	f000 f8cc 	bl	800033c <isImageValid>
+ 80001a4:	4603      	mov	r3, r0
+ 80001a6:	2b00      	cmp	r3, #0
+ 80001a8:	d007      	beq.n	80001ba <main+0x42>
+ 80001aa:	79fb      	ldrb	r3, [r7, #7]
+ 80001ac:	4618      	mov	r0, r3
+ 80001ae:	f000 f8b1 	bl	8000314 <slotStartAddress>
+ 80001b2:	4603      	mov	r3, r0
+ 80001b4:	4618      	mov	r0, r3
+ 80001b6:	f000 f913 	bl	80003e0 <jumpToImage>
+  if (isImageValid(slotStartAddress(other)))  jumpToImage(slotStartAddress(other));
+ 80001ba:	79bb      	ldrb	r3, [r7, #6]
+ 80001bc:	4618      	mov	r0, r3
+ 80001be:	f000 f8a9 	bl	8000314 <slotStartAddress>
+ 80001c2:	4603      	mov	r3, r0
+ 80001c4:	4618      	mov	r0, r3
+ 80001c6:	f000 f8b9 	bl	800033c <isImageValid>
+ 80001ca:	4603      	mov	r3, r0
+ 80001cc:	2b00      	cmp	r3, #0
+ 80001ce:	d007      	beq.n	80001e0 <main+0x68>
+ 80001d0:	79bb      	ldrb	r3, [r7, #6]
+ 80001d2:	4618      	mov	r0, r3
+ 80001d4:	f000 f89e 	bl	8000314 <slotStartAddress>
+ 80001d8:	4603      	mov	r3, r0
+ 80001da:	4618      	mov	r0, r3
+ 80001dc:	f000 f900 	bl	80003e0 <jumpToImage>
+
+  stopForever();   /* no valid image in either slot */
+ 80001e0:	f000 f948 	bl	8000474 <stopForever>
+
+080001e4 <delayMs>:
+}
+
+/* Polled delay with SysTick on the core clock (MSI 4 MHz after reset). No interrupt is
+ * enabled, and SysTick is switched off again afterwards. */
+static void delayMs(uint32_t ms)
+{
+ 80001e4:	b480      	push	{r7}
+ 80001e6:	b085      	sub	sp, #20
+ 80001e8:	af00      	add	r7, sp, #0
+ 80001ea:	6078      	str	r0, [r7, #4]
+  SysTick->LOAD = (SystemCoreClock / MS_PER_SECOND) - 1UL;
+ 80001ec:	4b15      	ldr	r3, [pc, #84]	@ (8000244 <delayMs+0x60>)
+ 80001ee:	681b      	ldr	r3, [r3, #0]
+ 80001f0:	4a15      	ldr	r2, [pc, #84]	@ (8000248 <delayMs+0x64>)
+ 80001f2:	fba2 2303 	umull	r2, r3, r2, r3
+ 80001f6:	099b      	lsrs	r3, r3, #6
+ 80001f8:	4a14      	ldr	r2, [pc, #80]	@ (800024c <delayMs+0x68>)
+ 80001fa:	3b01      	subs	r3, #1
+ 80001fc:	6053      	str	r3, [r2, #4]
+  SysTick->VAL  = 0UL;
+ 80001fe:	4b13      	ldr	r3, [pc, #76]	@ (800024c <delayMs+0x68>)
+ 8000200:	2200      	movs	r2, #0
+ 8000202:	609a      	str	r2, [r3, #8]
+  SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_ENABLE_Msk;
+ 8000204:	4b11      	ldr	r3, [pc, #68]	@ (800024c <delayMs+0x68>)
+ 8000206:	2205      	movs	r2, #5
+ 8000208:	601a      	str	r2, [r3, #0]
+  for (uint32_t i = 0; i < ms; i++)
+ 800020a:	2300      	movs	r3, #0
+ 800020c:	60fb      	str	r3, [r7, #12]
+ 800020e:	e009      	b.n	8000224 <delayMs+0x40>
+  {
+    while ((SysTick->CTRL & SysTick_CTRL_COUNTFLAG_Msk) == 0UL) { }   /* ends after 1 ms */
+ 8000210:	bf00      	nop
+ 8000212:	4b0e      	ldr	r3, [pc, #56]	@ (800024c <delayMs+0x68>)
+ 8000214:	681b      	ldr	r3, [r3, #0]
+ 8000216:	f403 3380 	and.w	r3, r3, #65536	@ 0x10000
+ 800021a:	2b00      	cmp	r3, #0
+ 800021c:	d0f9      	beq.n	8000212 <delayMs+0x2e>
+  for (uint32_t i = 0; i < ms; i++)
+ 800021e:	68fb      	ldr	r3, [r7, #12]
+ 8000220:	3301      	adds	r3, #1
+ 8000222:	60fb      	str	r3, [r7, #12]
+ 8000224:	68fa      	ldr	r2, [r7, #12]
+ 8000226:	687b      	ldr	r3, [r7, #4]
+ 8000228:	429a      	cmp	r2, r3
+ 800022a:	d3f1      	bcc.n	8000210 <delayMs+0x2c>
+  }
+  SysTick->CTRL = 0UL;
+ 800022c:	4b07      	ldr	r3, [pc, #28]	@ (800024c <delayMs+0x68>)
+ 800022e:	2200      	movs	r2, #0
+ 8000230:	601a      	str	r2, [r3, #0]
+  SysTick->VAL  = 0UL;
+ 8000232:	4b06      	ldr	r3, [pc, #24]	@ (800024c <delayMs+0x68>)
+ 8000234:	2200      	movs	r2, #0
+ 8000236:	609a      	str	r2, [r3, #8]
+}
+ 8000238:	bf00      	nop
+ 800023a:	3714      	adds	r7, #20
+ 800023c:	46bd      	mov	sp, r7
+ 800023e:	bc80      	pop	{r7}
+ 8000240:	4770      	bx	lr
+ 8000242:	bf00      	nop
+ 8000244:	20000000 	.word	0x20000000
+ 8000248:	10624dd3 	.word	0x10624dd3
+ 800024c:	e000e010 	.word	0xe000e010
+
+08000250 <isButtonPressed>:
+
+/* Read the SOS button with the internal pull-up and a simple debounce.
+ * All GPIOB / RCC registers are restored afterwards, so PB3 is back in its reset state
+ * (debug function JTDO) when the application starts. */
+static bool isButtonPressed(void)
+{
+ 8000250:	b580      	push	{r7, lr}
+ 8000252:	b086      	sub	sp, #24
+ 8000254:	af00      	add	r7, sp, #0
+  const uint32_t shift = BUTTON_PIN_NUMBER * GPIO_FIELD_BITS;
+ 8000256:	2306      	movs	r3, #6
+ 8000258:	60fb      	str	r3, [r7, #12]
+
+  uint32_t savedAhb2Enr = RCC->AHB2ENR;
+ 800025a:	f04f 43b0 	mov.w	r3, #1476395008	@ 0x58000000
+ 800025e:	6cdb      	ldr	r3, [r3, #76]	@ 0x4c
+ 8000260:	60bb      	str	r3, [r7, #8]
+  RCC->AHB2ENR |= RCC_AHB2ENR_GPIOBEN;
+ 8000262:	f04f 43b0 	mov.w	r3, #1476395008	@ 0x58000000
+ 8000266:	6cdb      	ldr	r3, [r3, #76]	@ 0x4c
+ 8000268:	f04f 42b0 	mov.w	r2, #1476395008	@ 0x58000000
+ 800026c:	f043 0302 	orr.w	r3, r3, #2
+ 8000270:	64d3      	str	r3, [r2, #76]	@ 0x4c
+  (void)RCC->AHB2ENR;                                  /* wait for the clock to be on */
+ 8000272:	f04f 43b0 	mov.w	r3, #1476395008	@ 0x58000000
+ 8000276:	6cdb      	ldr	r3, [r3, #76]	@ 0x4c
+
+  uint32_t savedModer = BUTTON_PORT->MODER;
+ 8000278:	4b25      	ldr	r3, [pc, #148]	@ (8000310 <isButtonPressed+0xc0>)
+ 800027a:	681b      	ldr	r3, [r3, #0]
+ 800027c:	607b      	str	r3, [r7, #4]
+  uint32_t savedPupdr = BUTTON_PORT->PUPDR;
+ 800027e:	4b24      	ldr	r3, [pc, #144]	@ (8000310 <isButtonPressed+0xc0>)
+ 8000280:	68db      	ldr	r3, [r3, #12]
+ 8000282:	603b      	str	r3, [r7, #0]
+
+  BUTTON_PORT->PUPDR = (savedPupdr & ~(GPIO_PUPDR_FIELD_MASK << shift)) | (GPIO_PUPDR_PULL_UP << shift);
+ 8000284:	2203      	movs	r2, #3
+ 8000286:	68fb      	ldr	r3, [r7, #12]
+ 8000288:	fa02 f303 	lsl.w	r3, r2, r3
+ 800028c:	43da      	mvns	r2, r3
+ 800028e:	683b      	ldr	r3, [r7, #0]
+ 8000290:	401a      	ands	r2, r3
+ 8000292:	2101      	movs	r1, #1
+ 8000294:	68fb      	ldr	r3, [r7, #12]
+ 8000296:	fa01 f303 	lsl.w	r3, r1, r3
+ 800029a:	491d      	ldr	r1, [pc, #116]	@ (8000310 <isButtonPressed+0xc0>)
+ 800029c:	4313      	orrs	r3, r2
+ 800029e:	60cb      	str	r3, [r1, #12]
+  BUTTON_PORT->MODER = (savedModer & ~(GPIO_MODER_FIELD_MASK << shift)) | (GPIO_MODER_INPUT << shift);
+ 80002a0:	2203      	movs	r2, #3
+ 80002a2:	68fb      	ldr	r3, [r7, #12]
+ 80002a4:	fa02 f303 	lsl.w	r3, r2, r3
+ 80002a8:	43da      	mvns	r2, r3
+ 80002aa:	4919      	ldr	r1, [pc, #100]	@ (8000310 <isButtonPressed+0xc0>)
+ 80002ac:	687b      	ldr	r3, [r7, #4]
+ 80002ae:	4013      	ands	r3, r2
+ 80002b0:	600b      	str	r3, [r1, #0]
+
+  delayMs(BUTTON_SETTLE_MS);
+ 80002b2:	2005      	movs	r0, #5
+ 80002b4:	f7ff ff96 	bl	80001e4 <delayMs>
+
+  uint32_t lowCount = 0;
+ 80002b8:	2300      	movs	r3, #0
+ 80002ba:	617b      	str	r3, [r7, #20]
+  for (uint32_t i = 0; i < BUTTON_SAMPLE_COUNT; i++)
+ 80002bc:	2300      	movs	r3, #0
+ 80002be:	613b      	str	r3, [r7, #16]
+ 80002c0:	e00e      	b.n	80002e0 <isButtonPressed+0x90>
+  {
+    if ((BUTTON_PORT->IDR & (1UL << BUTTON_PIN_NUMBER)) == 0UL) lowCount++;
+ 80002c2:	4b13      	ldr	r3, [pc, #76]	@ (8000310 <isButtonPressed+0xc0>)
+ 80002c4:	691b      	ldr	r3, [r3, #16]
+ 80002c6:	f003 0308 	and.w	r3, r3, #8
+ 80002ca:	2b00      	cmp	r3, #0
+ 80002cc:	d102      	bne.n	80002d4 <isButtonPressed+0x84>
+ 80002ce:	697b      	ldr	r3, [r7, #20]
+ 80002d0:	3301      	adds	r3, #1
+ 80002d2:	617b      	str	r3, [r7, #20]
+    delayMs(BUTTON_SAMPLE_PERIOD_MS);
+ 80002d4:	2002      	movs	r0, #2
+ 80002d6:	f7ff ff85 	bl	80001e4 <delayMs>
+  for (uint32_t i = 0; i < BUTTON_SAMPLE_COUNT; i++)
+ 80002da:	693b      	ldr	r3, [r7, #16]
+ 80002dc:	3301      	adds	r3, #1
+ 80002de:	613b      	str	r3, [r7, #16]
+ 80002e0:	693b      	ldr	r3, [r7, #16]
+ 80002e2:	2b09      	cmp	r3, #9
+ 80002e4:	d9ed      	bls.n	80002c2 <isButtonPressed+0x72>
+  }
+
+  BUTTON_PORT->MODER = savedModer;
+ 80002e6:	4a0a      	ldr	r2, [pc, #40]	@ (8000310 <isButtonPressed+0xc0>)
+ 80002e8:	687b      	ldr	r3, [r7, #4]
+ 80002ea:	6013      	str	r3, [r2, #0]
+  BUTTON_PORT->PUPDR = savedPupdr;
+ 80002ec:	4a08      	ldr	r2, [pc, #32]	@ (8000310 <isButtonPressed+0xc0>)
+ 80002ee:	683b      	ldr	r3, [r7, #0]
+ 80002f0:	60d3      	str	r3, [r2, #12]
+  RCC->AHB2ENR       = savedAhb2Enr;
+ 80002f2:	f04f 42b0 	mov.w	r2, #1476395008	@ 0x58000000
+ 80002f6:	68bb      	ldr	r3, [r7, #8]
+ 80002f8:	64d3      	str	r3, [r2, #76]	@ 0x4c
+
+  return lowCount >= BUTTON_PRESSED_MIN_COUNT;
+ 80002fa:	697b      	ldr	r3, [r7, #20]
+ 80002fc:	2b07      	cmp	r3, #7
+ 80002fe:	bf8c      	ite	hi
+ 8000300:	2301      	movhi	r3, #1
+ 8000302:	2300      	movls	r3, #0
+ 8000304:	b2db      	uxtb	r3, r3
+}
+ 8000306:	4618      	mov	r0, r3
+ 8000308:	3718      	adds	r7, #24
+ 800030a:	46bd      	mov	sp, r7
+ 800030c:	bd80      	pop	{r7, pc}
+ 800030e:	bf00      	nop
+ 8000310:	48000400 	.word	0x48000400
+
+08000314 <slotStartAddress>:
+
+static uint32_t slotStartAddress(Slot slot)
+{
+ 8000314:	b480      	push	{r7}
+ 8000316:	b083      	sub	sp, #12
+ 8000318:	af00      	add	r7, sp, #0
+ 800031a:	4603      	mov	r3, r0
+ 800031c:	71fb      	strb	r3, [r7, #7]
+  return (slot == SLOT_A) ? SLOT_A_START_ADDRESS : SLOT_B_START_ADDRESS;
+ 800031e:	79fb      	ldrb	r3, [r7, #7]
+ 8000320:	2b00      	cmp	r3, #0
+ 8000322:	d101      	bne.n	8000328 <slotStartAddress+0x14>
+ 8000324:	4b03      	ldr	r3, [pc, #12]	@ (8000334 <slotStartAddress+0x20>)
+ 8000326:	e000      	b.n	800032a <slotStartAddress+0x16>
+ 8000328:	4b03      	ldr	r3, [pc, #12]	@ (8000338 <slotStartAddress+0x24>)
+}
+ 800032a:	4618      	mov	r0, r3
+ 800032c:	370c      	adds	r7, #12
+ 800032e:	46bd      	mov	sp, r7
+ 8000330:	bc80      	pop	{r7}
+ 8000332:	4770      	bx	lr
+ 8000334:	0800d000 	.word	0x0800d000
+ 8000338:	08026000 	.word	0x08026000
+
+0800033c <isImageValid>:
+
+/* A slot holds a plausible image if its vector table has a stack pointer inside RAM and
+ * a Thumb reset-handler address inside the slot. An erased slot (0xFFFFFFFF) fails. */
+static bool isImageValid(uint32_t slotStart)
+{
+ 800033c:	b480      	push	{r7}
+ 800033e:	b089      	sub	sp, #36	@ 0x24
+ 8000340:	af00      	add	r7, sp, #0
+ 8000342:	6078      	str	r0, [r7, #4]
+  const volatile uint32_t *vectors = (const volatile uint32_t *)slotStart;
+ 8000344:	687b      	ldr	r3, [r7, #4]
+ 8000346:	61fb      	str	r3, [r7, #28]
+  uint32_t stackPointer = vectors[VECTOR_INDEX_STACK_POINTER];
+ 8000348:	69fb      	ldr	r3, [r7, #28]
+ 800034a:	681b      	ldr	r3, [r3, #0]
+ 800034c:	61bb      	str	r3, [r7, #24]
+  uint32_t resetHandler = vectors[VECTOR_INDEX_RESET_HANDLER];
+ 800034e:	69fb      	ldr	r3, [r7, #28]
+ 8000350:	3304      	adds	r3, #4
+ 8000352:	681b      	ldr	r3, [r3, #0]
+ 8000354:	617b      	str	r3, [r7, #20]
+  uint32_t resetTarget  = resetHandler & ~THUMB_BIT;
+ 8000356:	697b      	ldr	r3, [r7, #20]
+ 8000358:	f023 0301 	bic.w	r3, r3, #1
+ 800035c:	613b      	str	r3, [r7, #16]
+
+  bool stackPointerOk = (stackPointer > RAM_START_ADDRESS) && (stackPointer <= RAM_END_ADDRESS);
+ 800035e:	69bb      	ldr	r3, [r7, #24]
+ 8000360:	f1b3 5f00 	cmp.w	r3, #536870912	@ 0x20000000
+ 8000364:	d905      	bls.n	8000372 <isImageValid+0x36>
+ 8000366:	69bb      	ldr	r3, [r7, #24]
+ 8000368:	4a1c      	ldr	r2, [pc, #112]	@ (80003dc <isImageValid+0xa0>)
+ 800036a:	4293      	cmp	r3, r2
+ 800036c:	d801      	bhi.n	8000372 <isImageValid+0x36>
+ 800036e:	2301      	movs	r3, #1
+ 8000370:	e000      	b.n	8000374 <isImageValid+0x38>
+ 8000372:	2300      	movs	r3, #0
+ 8000374:	73fb      	strb	r3, [r7, #15]
+ 8000376:	7bfb      	ldrb	r3, [r7, #15]
+ 8000378:	f003 0301 	and.w	r3, r3, #1
+ 800037c:	73fb      	strb	r3, [r7, #15]
+  bool thumbBitOk     = (resetHandler & THUMB_BIT) != 0UL;
+ 800037e:	697b      	ldr	r3, [r7, #20]
+ 8000380:	f003 0301 	and.w	r3, r3, #1
+ 8000384:	2b00      	cmp	r3, #0
+ 8000386:	bf14      	ite	ne
+ 8000388:	2301      	movne	r3, #1
+ 800038a:	2300      	moveq	r3, #0
+ 800038c:	73bb      	strb	r3, [r7, #14]
+  bool insideSlot     = (resetTarget >= slotStart) && (resetTarget < slotStart + SLOT_SIZE_BYTES);
+ 800038e:	693a      	ldr	r2, [r7, #16]
+ 8000390:	687b      	ldr	r3, [r7, #4]
+ 8000392:	429a      	cmp	r2, r3
+ 8000394:	d307      	bcc.n	80003a6 <isImageValid+0x6a>
+ 8000396:	687b      	ldr	r3, [r7, #4]
+ 8000398:	f503 33c8 	add.w	r3, r3, #102400	@ 0x19000
+ 800039c:	693a      	ldr	r2, [r7, #16]
+ 800039e:	429a      	cmp	r2, r3
+ 80003a0:	d201      	bcs.n	80003a6 <isImageValid+0x6a>
+ 80003a2:	2301      	movs	r3, #1
+ 80003a4:	e000      	b.n	80003a8 <isImageValid+0x6c>
+ 80003a6:	2300      	movs	r3, #0
+ 80003a8:	737b      	strb	r3, [r7, #13]
+ 80003aa:	7b7b      	ldrb	r3, [r7, #13]
+ 80003ac:	f003 0301 	and.w	r3, r3, #1
+ 80003b0:	737b      	strb	r3, [r7, #13]
+  return stackPointerOk && thumbBitOk && insideSlot;
+ 80003b2:	7bfb      	ldrb	r3, [r7, #15]
+ 80003b4:	2b00      	cmp	r3, #0
+ 80003b6:	d007      	beq.n	80003c8 <isImageValid+0x8c>
+ 80003b8:	7bbb      	ldrb	r3, [r7, #14]
+ 80003ba:	2b00      	cmp	r3, #0
+ 80003bc:	d004      	beq.n	80003c8 <isImageValid+0x8c>
+ 80003be:	7b7b      	ldrb	r3, [r7, #13]
+ 80003c0:	2b00      	cmp	r3, #0
+ 80003c2:	d001      	beq.n	80003c8 <isImageValid+0x8c>
+ 80003c4:	2301      	movs	r3, #1
+ 80003c6:	e000      	b.n	80003ca <isImageValid+0x8e>
+ 80003c8:	2300      	movs	r3, #0
+ 80003ca:	f003 0301 	and.w	r3, r3, #1
+ 80003ce:	b2db      	uxtb	r3, r3
+}
+ 80003d0:	4618      	mov	r0, r3
+ 80003d2:	3724      	adds	r7, #36	@ 0x24
+ 80003d4:	46bd      	mov	sp, r7
+ 80003d6:	bc80      	pop	{r7}
+ 80003d8:	4770      	bx	lr
+ 80003da:	bf00      	nop
+ 80003dc:	20010000 	.word	0x20010000
+
+080003e0 <jumpToImage>:
+
+/* Leave the core as close to reset state as possible, point VTOR at the image and start it. */
+static void jumpToImage(uint32_t slotStart)
+{
+ 80003e0:	b580      	push	{r7, lr}
+ 80003e2:	b086      	sub	sp, #24
+ 80003e4:	af00      	add	r7, sp, #0
+ 80003e6:	6078      	str	r0, [r7, #4]
+  const volatile uint32_t *vectors = (const volatile uint32_t *)slotStart;
+ 80003e8:	687b      	ldr	r3, [r7, #4]
+ 80003ea:	613b      	str	r3, [r7, #16]
+  uint32_t stackPointer = vectors[VECTOR_INDEX_STACK_POINTER];
+ 80003ec:	693b      	ldr	r3, [r7, #16]
+ 80003ee:	681b      	ldr	r3, [r3, #0]
+ 80003f0:	60fb      	str	r3, [r7, #12]
+  uint32_t resetHandler = vectors[VECTOR_INDEX_RESET_HANDLER];
+ 80003f2:	693b      	ldr	r3, [r7, #16]
+ 80003f4:	3304      	adds	r3, #4
+ 80003f6:	681b      	ldr	r3, [r3, #0]
+ 80003f8:	60bb      	str	r3, [r7, #8]
+  \details Disables IRQ interrupts by setting the I-bit in the CPSR.
+           Can only be executed in Privileged modes.
+ */
+__STATIC_FORCEINLINE void __disable_irq(void)
+{
+  __ASM volatile ("cpsid i" : : : "memory");
+ 80003fa:	b672      	cpsid	i
+}
+ 80003fc:	bf00      	nop
+
+  __disable_irq();
+
+  SysTick->CTRL = 0UL;                                   /* SysTick off, no pending tick */
+ 80003fe:	4b18      	ldr	r3, [pc, #96]	@ (8000460 <jumpToImage+0x80>)
+ 8000400:	2200      	movs	r2, #0
+ 8000402:	601a      	str	r2, [r3, #0]
+  SysTick->VAL  = 0UL;
+ 8000404:	4b16      	ldr	r3, [pc, #88]	@ (8000460 <jumpToImage+0x80>)
+ 8000406:	2200      	movs	r2, #0
+ 8000408:	609a      	str	r2, [r3, #8]
+  SCB->ICSR     = SCB_ICSR_PENDSTCLR_Msk;
+ 800040a:	4b16      	ldr	r3, [pc, #88]	@ (8000464 <jumpToImage+0x84>)
+ 800040c:	f04f 7200 	mov.w	r2, #33554432	@ 0x2000000
+ 8000410:	605a      	str	r2, [r3, #4]
+
+  for (uint32_t i = 0; i < NVIC_REGISTER_COUNT; i++)     /* no interrupt enabled or pending */
+ 8000412:	2300      	movs	r3, #0
+ 8000414:	617b      	str	r3, [r7, #20]
+ 8000416:	e010      	b.n	800043a <jumpToImage+0x5a>
+  {
+    NVIC->ICER[i] = NVIC_ALL_BITS;
+ 8000418:	4a13      	ldr	r2, [pc, #76]	@ (8000468 <jumpToImage+0x88>)
+ 800041a:	697b      	ldr	r3, [r7, #20]
+ 800041c:	3320      	adds	r3, #32
+ 800041e:	f04f 31ff 	mov.w	r1, #4294967295
+ 8000422:	f842 1023 	str.w	r1, [r2, r3, lsl #2]
+    NVIC->ICPR[i] = NVIC_ALL_BITS;
+ 8000426:	4a10      	ldr	r2, [pc, #64]	@ (8000468 <jumpToImage+0x88>)
+ 8000428:	697b      	ldr	r3, [r7, #20]
+ 800042a:	3360      	adds	r3, #96	@ 0x60
+ 800042c:	f04f 31ff 	mov.w	r1, #4294967295
+ 8000430:	f842 1023 	str.w	r1, [r2, r3, lsl #2]
+  for (uint32_t i = 0; i < NVIC_REGISTER_COUNT; i++)     /* no interrupt enabled or pending */
+ 8000434:	697b      	ldr	r3, [r7, #20]
+ 8000436:	3301      	adds	r3, #1
+ 8000438:	617b      	str	r3, [r7, #20]
+ 800043a:	697b      	ldr	r3, [r7, #20]
+ 800043c:	2b07      	cmp	r3, #7
+ 800043e:	d9eb      	bls.n	8000418 <jumpToImage+0x38>
+  }
+
+  SCB->VTOR = slotStart;                                 /* the image also sets this itself */
+ 8000440:	4a08      	ldr	r2, [pc, #32]	@ (8000464 <jumpToImage+0x84>)
+ 8000442:	687b      	ldr	r3, [r7, #4]
+ 8000444:	6093      	str	r3, [r2, #8]
+  \details Acts as a special kind of Data Memory Barrier.
+           It completes when all explicit memory accesses before this instruction complete.
+ */
+__STATIC_FORCEINLINE void __DSB(void)
+{
+  __ASM volatile ("dsb 0xF":::"memory");
+ 8000446:	f3bf 8f4f 	dsb	sy
+}
+ 800044a:	bf00      	nop
+  __ASM volatile ("isb 0xF":::"memory");
+ 800044c:	f3bf 8f6f 	isb	sy
+}
+ 8000450:	bf00      	nop
+  __ASM volatile ("cpsie i" : : : "memory");
+ 8000452:	b662      	cpsie	i
+}
+ 8000454:	bf00      	nop
+  __DSB();
+  __ISB();
+
+  __enable_irq();                                        /* reset state: interrupts enabled */
+  startImage(stackPointer, resetHandler);
+ 8000456:	68b9      	ldr	r1, [r7, #8]
+ 8000458:	68f8      	ldr	r0, [r7, #12]
+ 800045a:	f000 f807 	bl	800046c <startImage>
+ 800045e:	bf00      	nop
+ 8000460:	e000e010 	.word	0xe000e010
+ 8000464:	e000ed00 	.word	0xe000ed00
+ 8000468:	e000e100 	.word	0xe000e100
+
+0800046c <startImage>:
+
+/* Load the image's stack pointer and branch to its reset handler.
+ * Naked: no compiler-generated code uses the stack after MSP changes. */
+static void startImage(uint32_t stackPointer __attribute__((unused)), uint32_t resetHandler __attribute__((unused)))
+{
+  __asm volatile (
+ 800046c:	f380 8808 	msr	MSP, r0
+ 8000470:	4708      	bx	r1
+    "msr msp, r0  \n"   /* r0 = stackPointer */
+    "bx  r1       \n"   /* r1 = resetHandler (Thumb bit set) */
+  );
+}
+ 8000472:	bf00      	nop
+
+08000474 <stopForever>:
+
+/* Neither slot holds a valid image: nothing can be started. Sleep until reset
+ * (press RST or power-cycle after flashing a slot). */
+static void stopForever(void)
+{
+ 8000474:	b480      	push	{r7}
+ 8000476:	af00      	add	r7, sp, #0
+  __ASM volatile ("cpsid i" : : : "memory");
+ 8000478:	b672      	cpsid	i
+}
+ 800047a:	bf00      	nop
+  __disable_irq();
+  for (;;)
+  {
+    __WFI();
+ 800047c:	bf30      	wfi
+ 800047e:	e7fd      	b.n	800047c <stopForever+0x8>
+
+08000480 <NMI_Handler>:
+/******************************************************************************/
+/**
+  * @brief This function handles Non maskable interrupt.
+  */
+void NMI_Handler(void)
+{
+ 8000480:	b480      	push	{r7}
+ 8000482:	af00      	add	r7, sp, #0
+  /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
+
+  /* USER CODE END NonMaskableInt_IRQn 0 */
+  /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
+   while (1)
+ 8000484:	bf00      	nop
+ 8000486:	e7fd      	b.n	8000484 <NMI_Handler+0x4>
+
+08000488 <HardFault_Handler>:
+
+/**
+  * @brief This function handles Hard fault interrupt.
+  */
+void HardFault_Handler(void)
+{
+ 8000488:	b480      	push	{r7}
+ 800048a:	af00      	add	r7, sp, #0
+  /* USER CODE BEGIN HardFault_IRQn 0 */
+
+  /* USER CODE END HardFault_IRQn 0 */
+  while (1)
+ 800048c:	bf00      	nop
+ 800048e:	e7fd      	b.n	800048c <HardFault_Handler+0x4>
+
+08000490 <MemManage_Handler>:
+
+/**
+  * @brief This function handles Memory management fault.
+  */
+void MemManage_Handler(void)
+{
+ 8000490:	b480      	push	{r7}
+ 8000492:	af00      	add	r7, sp, #0
+  /* USER CODE BEGIN MemoryManagement_IRQn 0 */
+
+  /* USER CODE END MemoryManagement_IRQn 0 */
+  while (1)
+ 8000494:	bf00      	nop
+ 8000496:	e7fd      	b.n	8000494 <MemManage_Handler+0x4>
+
+08000498 <BusFault_Handler>:
+
+/**
+  * @brief This function handles Prefetch fault, memory access fault.
+  */
+void BusFault_Handler(void)
+{
+ 8000498:	b480      	push	{r7}
+ 800049a:	af00      	add	r7, sp, #0
+  /* USER CODE BEGIN BusFault_IRQn 0 */
+
+  /* USER CODE END BusFault_IRQn 0 */
+  while (1)
+ 800049c:	bf00      	nop
+ 800049e:	e7fd      	b.n	800049c <BusFault_Handler+0x4>
+
+080004a0 <UsageFault_Handler>:
+
+/**
+  * @brief This function handles Undefined instruction or illegal state.
+  */
+void UsageFault_Handler(void)
+{
+ 80004a0:	b480      	push	{r7}
+ 80004a2:	af00      	add	r7, sp, #0
+  /* USER CODE BEGIN UsageFault_IRQn 0 */
+
+  /* USER CODE END UsageFault_IRQn 0 */
+  while (1)
+ 80004a4:	bf00      	nop
+ 80004a6:	e7fd      	b.n	80004a4 <UsageFault_Handler+0x4>
+
+080004a8 <SVC_Handler>:
+
+/**
+  * @brief This function handles System service call via SWI instruction.
+  */
+void SVC_Handler(void)
+{
+ 80004a8:	b480      	push	{r7}
+ 80004aa:	af00      	add	r7, sp, #0
+
+  /* USER CODE END SVCall_IRQn 0 */
+  /* USER CODE BEGIN SVCall_IRQn 1 */
+
+  /* USER CODE END SVCall_IRQn 1 */
+}
+ 80004ac:	bf00      	nop
+ 80004ae:	46bd      	mov	sp, r7
+ 80004b0:	bc80      	pop	{r7}
+ 80004b2:	4770      	bx	lr
+
+080004b4 <DebugMon_Handler>:
+
+/**
+  * @brief This function handles Debug monitor.
+  */
+void DebugMon_Handler(void)
+{
+ 80004b4:	b480      	push	{r7}
+ 80004b6:	af00      	add	r7, sp, #0
+
+  /* USER CODE END DebugMonitor_IRQn 0 */
+  /* USER CODE BEGIN DebugMonitor_IRQn 1 */
+
+  /* USER CODE END DebugMonitor_IRQn 1 */
+}
+ 80004b8:	bf00      	nop
+ 80004ba:	46bd      	mov	sp, r7
+ 80004bc:	bc80      	pop	{r7}
+ 80004be:	4770      	bx	lr
+
+080004c0 <PendSV_Handler>:
+
+/**
+  * @brief This function handles Pendable request for system service.
+  */
+void PendSV_Handler(void)
+{
+ 80004c0:	b480      	push	{r7}
+ 80004c2:	af00      	add	r7, sp, #0
+
+  /* USER CODE END PendSV_IRQn 0 */
+  /* USER CODE BEGIN PendSV_IRQn 1 */
+
+  /* USER CODE END PendSV_IRQn 1 */
+}
+ 80004c4:	bf00      	nop
+ 80004c6:	46bd      	mov	sp, r7
+ 80004c8:	bc80      	pop	{r7}
+ 80004ca:	4770      	bx	lr
+
+080004cc <SysTick_Handler>:
+
+/**
+  * @brief This function handles System tick timer.
+  */
+void SysTick_Handler(void)
+{
+ 80004cc:	b580      	push	{r7, lr}
+ 80004ce:	af00      	add	r7, sp, #0
+  /* USER CODE BEGIN SysTick_IRQn 0 */
+
+  /* USER CODE END SysTick_IRQn 0 */
+  HAL_IncTick();
+ 80004d0:	f000 f832 	bl	8000538 <HAL_IncTick>
+  /* USER CODE BEGIN SysTick_IRQn 1 */
+
+  /* USER CODE END SysTick_IRQn 1 */
+}
+ 80004d4:	bf00      	nop
+ 80004d6:	bd80      	pop	{r7, pc}
+
+080004d8 <SystemInit>:
+  * @brief  Setup the microcontroller system.
+  * @param  None
+  * @retval None
+  */
+void SystemInit(void)
+{
+ 80004d8:	b480      	push	{r7}
+ 80004da:	af00      	add	r7, sp, #0
+
+  /* FPU settings ------------------------------------------------------------*/
+#if (__FPU_PRESENT == 1) && (__FPU_USED == 1)
+  SCB->CPACR |= ((3UL << (10UL*2UL))|(3UL << (11UL*2UL)));  /* set CP10 and CP11 Full Access */
+#endif
+}
+ 80004dc:	bf00      	nop
+ 80004de:	46bd      	mov	sp, r7
+ 80004e0:	bc80      	pop	{r7}
+ 80004e2:	4770      	bx	lr
+
+080004e4 <Reset_Handler>:
+
+  .section .text.Reset_Handler
+  .weak Reset_Handler
+  .type Reset_Handler, %function
+Reset_Handler:
+  ldr   r0, =_estack
+ 80004e4:	480d      	ldr	r0, [pc, #52]	@ (800051c <LoopForever+0x2>)
+  mov   sp, r0          /* set stack pointer */
+ 80004e6:	4685      	mov	sp, r0
+
+/* Call the clock system initialization function.*/
+  bl  SystemInit
+ 80004e8:	f7ff fff6 	bl	80004d8 <SystemInit>
+
+/* Copy the data segment initializers from flash to SRAM */
+  ldr r0, =_sdata
+ 80004ec:	480c      	ldr	r0, [pc, #48]	@ (8000520 <LoopForever+0x6>)
+  ldr r1, =_edata
+ 80004ee:	490d      	ldr	r1, [pc, #52]	@ (8000524 <LoopForever+0xa>)
+  ldr r2, =_sidata
+ 80004f0:	4a0d      	ldr	r2, [pc, #52]	@ (8000528 <LoopForever+0xe>)
+  movs r3, #0
+ 80004f2:	2300      	movs	r3, #0
+  b LoopCopyDataInit
+ 80004f4:	e002      	b.n	80004fc <LoopCopyDataInit>
+
+080004f6 <CopyDataInit>:
+
+CopyDataInit:
+  ldr r4, [r2, r3]
+ 80004f6:	58d4      	ldr	r4, [r2, r3]
+  str r4, [r0, r3]
+ 80004f8:	50c4      	str	r4, [r0, r3]
+  adds r3, r3, #4
+ 80004fa:	3304      	adds	r3, #4
+
+080004fc <LoopCopyDataInit>:
+
+LoopCopyDataInit:
+  adds r4, r0, r3
+ 80004fc:	18c4      	adds	r4, r0, r3
+  cmp r4, r1
+ 80004fe:	428c      	cmp	r4, r1
+  bcc CopyDataInit
+ 8000500:	d3f9      	bcc.n	80004f6 <CopyDataInit>
+
+/* Zero fill the bss segment. */
+  ldr r2, =_sbss
+ 8000502:	4a0a      	ldr	r2, [pc, #40]	@ (800052c <LoopForever+0x12>)
+  ldr r4, =_ebss
+ 8000504:	4c0a      	ldr	r4, [pc, #40]	@ (8000530 <LoopForever+0x16>)
+  movs r3, #0
+ 8000506:	2300      	movs	r3, #0
+  b LoopFillZerobss
+ 8000508:	e001      	b.n	800050e <LoopFillZerobss>
+
+0800050a <FillZerobss>:
+
+FillZerobss:
+  str  r3, [r2]
+ 800050a:	6013      	str	r3, [r2, #0]
+  adds r2, r2, #4
+ 800050c:	3204      	adds	r2, #4
+
+0800050e <LoopFillZerobss>:
+
+LoopFillZerobss:
+  cmp r2, r4
+ 800050e:	42a2      	cmp	r2, r4
+  bcc FillZerobss
+ 8000510:	d3fb      	bcc.n	800050a <FillZerobss>
+
+/* Call static constructors */
+  bl __libc_init_array
+ 8000512:	f000 f823 	bl	800055c <__libc_init_array>
+/* Call the application's entry point.*/
+  bl main
+ 8000516:	f7ff fe2f 	bl	8000178 <main>
+
+0800051a <LoopForever>:
+
+LoopForever:
+    b LoopForever
+ 800051a:	e7fe      	b.n	800051a <LoopForever>
+  ldr   r0, =_estack
+ 800051c:	20010000 	.word	0x20010000
+  ldr r0, =_sdata
+ 8000520:	20000000 	.word	0x20000000
+  ldr r1, =_edata
+ 8000524:	20000008 	.word	0x20000008
+  ldr r2, =_sidata
+ 8000528:	080005c4 	.word	0x080005c4
+  ldr r2, =_sbss
+ 800052c:	20000008 	.word	0x20000008
+  ldr r4, =_ebss
+ 8000530:	20000028 	.word	0x20000028
+
+08000534 <ADC_IRQHandler>:
+ * @retval : None
+*/
+  .section .text.Default_Handler,"ax",%progbits
+Default_Handler:
+Infinite_Loop:
+  b Infinite_Loop
+ 8000534:	e7fe      	b.n	8000534 <ADC_IRQHandler>
+	...
+
+08000538 <HAL_IncTick>:
+  * @note This function is declared as __weak to be overwritten in case of other
+  *      implementations in user file.
+  * @retval None
+  */
+__weak void HAL_IncTick(void)
+{
+ 8000538:	b480      	push	{r7}
+ 800053a:	af00      	add	r7, sp, #0
+  uwTick += (uint32_t)uwTickFreq;
+ 800053c:	4b05      	ldr	r3, [pc, #20]	@ (8000554 <HAL_IncTick+0x1c>)
+ 800053e:	781b      	ldrb	r3, [r3, #0]
+ 8000540:	461a      	mov	r2, r3
+ 8000542:	4b05      	ldr	r3, [pc, #20]	@ (8000558 <HAL_IncTick+0x20>)
+ 8000544:	681b      	ldr	r3, [r3, #0]
+ 8000546:	4413      	add	r3, r2
+ 8000548:	4a03      	ldr	r2, [pc, #12]	@ (8000558 <HAL_IncTick+0x20>)
+ 800054a:	6013      	str	r3, [r2, #0]
+}
+ 800054c:	bf00      	nop
+ 800054e:	46bd      	mov	sp, r7
+ 8000550:	bc80      	pop	{r7}
+ 8000552:	4770      	bx	lr
+ 8000554:	20000004 	.word	0x20000004
+ 8000558:	20000024 	.word	0x20000024
+
+0800055c <__libc_init_array>:
+ 800055c:	b570      	push	{r4, r5, r6, lr}
+ 800055e:	4d0d      	ldr	r5, [pc, #52]	@ (8000594 <__libc_init_array+0x38>)
+ 8000560:	4c0d      	ldr	r4, [pc, #52]	@ (8000598 <__libc_init_array+0x3c>)
+ 8000562:	1b64      	subs	r4, r4, r5
+ 8000564:	10a4      	asrs	r4, r4, #2
+ 8000566:	2600      	movs	r6, #0
+ 8000568:	42a6      	cmp	r6, r4
+ 800056a:	d109      	bne.n	8000580 <__libc_init_array+0x24>
+ 800056c:	4d0b      	ldr	r5, [pc, #44]	@ (800059c <__libc_init_array+0x40>)
+ 800056e:	4c0c      	ldr	r4, [pc, #48]	@ (80005a0 <__libc_init_array+0x44>)
+ 8000570:	f000 f818 	bl	80005a4 <_init>
+ 8000574:	1b64      	subs	r4, r4, r5
+ 8000576:	10a4      	asrs	r4, r4, #2
+ 8000578:	2600      	movs	r6, #0
+ 800057a:	42a6      	cmp	r6, r4
+ 800057c:	d105      	bne.n	800058a <__libc_init_array+0x2e>
+ 800057e:	bd70      	pop	{r4, r5, r6, pc}
+ 8000580:	f855 3b04 	ldr.w	r3, [r5], #4
+ 8000584:	4798      	blx	r3
+ 8000586:	3601      	adds	r6, #1
+ 8000588:	e7ee      	b.n	8000568 <__libc_init_array+0xc>
+ 800058a:	f855 3b04 	ldr.w	r3, [r5], #4
+ 800058e:	4798      	blx	r3
+ 8000590:	3601      	adds	r6, #1
+ 8000592:	e7f2      	b.n	800057a <__libc_init_array+0x1e>
+ 8000594:	080005bc 	.word	0x080005bc
+ 8000598:	080005bc 	.word	0x080005bc
+ 800059c:	080005bc 	.word	0x080005bc
+ 80005a0:	080005c0 	.word	0x080005c0
+
+080005a4 <_init>:
+ 80005a4:	b5f8      	push	{r3, r4, r5, r6, r7, lr}
+ 80005a6:	bf00      	nop
+ 80005a8:	bcf8      	pop	{r3, r4, r5, r6, r7}
+ 80005aa:	bc08      	pop	{r3}
+ 80005ac:	469e      	mov	lr, r3
+ 80005ae:	4770      	bx	lr
+
+080005b0 <_fini>:
+ 80005b0:	b5f8      	push	{r3, r4, r5, r6, r7, lr}
+ 80005b2:	bf00      	nop
+ 80005b4:	bcf8      	pop	{r3, r4, r5, r6, r7}
+ 80005b6:	bc08      	pop	{r3}
+ 80005b8:	469e      	mov	lr, r3
+ 80005ba:	4770      	bx	lr
