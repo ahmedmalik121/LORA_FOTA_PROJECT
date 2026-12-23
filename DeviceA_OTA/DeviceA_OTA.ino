@@ -46,7 +46,7 @@
 #include "fota_engine.h"
 
 // ---- Main settings ----
-const uint32_t CYCLE_PERIOD_MS     = 700;    // 10000 = agreed design; 200 = fast bench test
+const uint32_t CYCLE_PERIOD_MS     = 700;     // 10000 = agreed design; 200 = fast bench test
 const bool     LOG_ENABLED         = true;    // false when measuring current
 const bool     START_FRESH_AT_BOOT = false;   // true = erase the FOTA checkpoints at start-up (test only)
 
@@ -221,6 +221,14 @@ void setup()
   nextCycleTimeMs = rtcNowMs();
 }
 
+// One cycle = one request and one answer (CYCLE_PERIOD_MS):
+//   1. waitForNextCycle()     sleep until the next cycle starts
+//   2. planRequest()          choose: app data only, manifest or firmware block
+//   3. buildRequest()         make the packet
+//   4. sendAndWaitForReply()  send it, listen 40 ms (app) or 100 ms (FOTA), radio to sleep
+//   5. checkResponse()        is it the right answer? If not: count it, try again next cycle
+//   6. handleBStatus()        did Device B announce a new package? (before using file bytes)
+//   7. handleFileData()       use the file bytes
 void loop()
 {
   if (!slotsKnown)
@@ -268,7 +276,18 @@ void loop()
 
 // ================================================================ FOTA logic
 
-// Decide what to send this cycle
+// Decide what to send this cycle.
+//
+//   APP_REQ (app data only) when: no update is running, B_STATUS is not known yet, Device B has
+//     no package, the engine is paused / ready / failed, or backoff is active (after 30 lost
+//     FOTA answers in a row only every 6th cycle tries a FOTA read).
+//   FOTA read otherwise. The block comes from the engine, not from a counter here:
+//     - manifest block, if the engine needs it or a new package was announced (manifestRefresh)
+//     - next firmware block of the engine. A lost answer is asked again automatically, because
+//       the engine still wants the same block.
+//
+//   Size: 128 bytes, or 64 + 64 bytes (settings). If the first 64-byte half is already in RAM,
+//   only the second half (block + 1) is asked.
 RequestPlan planRequest()
 {
   RequestPlan plan = {TYPE_APP_REQ, 0};
@@ -297,6 +316,15 @@ RequestPlan planRequest()
   return plan;
 }
 
+// Make the request packet in requestPacket[]. Returns its length.
+//
+//   byte 0      0x11 = protocol version 1, Device A number 1
+//   byte 1      type: 0x01 APP_REQ, 0x02 FOTA_REQ_64, 0x03 FOTA_REQ_128
+//   bytes 2..3  block index, low byte first (only in FOTA requests)
+//   next byte   A_STATUS: bit 0 = update in progress, bit 1 = last update failed
+//   then        A_APP_DATA_BYTES app bytes (test pattern A0 A1 ..., real app data later)
+//
+//   Full size: 18 bytes (APP_REQ) or 20 bytes (FOTA request).
 size_t buildRequest(const RequestPlan &plan)
 {
   size_t pos = 0;
@@ -317,7 +345,12 @@ size_t buildRequest(const RequestPlan &plan)
   return pos;
 }
 
-// Header, type and length of the response (protocol spec sections 3 and 4)
+// Is this the right answer to our request? (protocol spec sections 3 and 4)
+// Checks: first byte 0x11, answer type fits the request, 0..16 app bytes at the end.
+//
+// Result: fixedBytes = length before Device B's app payload, so responsePacket[fixedBytes]
+// is the B_STATUS byte:
+//   APP_RSP 2, FOTA_RSP_64 66, FOTA_RSP_128 130, FOTA_REJECT 3
 bool checkResponse(const RequestPlan &plan, size_t &fixedBytes)
 {
   if (responseLength < APP_FIXED_BYTES || responsePacket[POS_VERSION_DEVICE] != VERSION_DEVICE_BYTE) return false;
@@ -330,7 +363,13 @@ bool checkResponse(const RequestPlan &plan, size_t &fixedBytes)
   return responseLength >= fixedBytes && responseLength - fixedBytes <= APP_PAYLOAD_MAX_BYTES;
 }
 
-// File bytes of a FOTA response: keep a first half, join a second half, or submit 128
+// Use the file bytes of a good answer. The engine only takes complete 128-byte units (FOTA-005).
+//
+//   APP_RSP               no file bytes, nothing to do
+//   FOTA_REJECT           handleReject()
+//   128 bytes             one complete unit: submitUnit()
+//   64 bytes, even block  first half: keep it in RAM (halfData)
+//   64 bytes, odd block   second half: join both halves, then submitUnit()
 void handleFileData(const RequestPlan &plan)
 {
   uint8_t type = responsePacket[POS_TYPE];
@@ -363,6 +402,14 @@ void handleFileData(const RequestPlan &plan)
   }
 }
 
+// Give one 128-byte unit (manifest or firmware) to the engine, print the result and react to it.
+// The real work is the one call Fota_SubmitUnit(); most other lines are log output.
+//
+//   ACCEPTED                      nothing to do, planRequest() asks the engine for the next block
+//   DUPLICATE, REJECTED, PAUSED   unit not stored, the engine decides what comes next
+//   READY_FOR_TRIAL               stop reading. A_STATUS stays "in progress" until the image is
+//                                 installed (M3)
+//   FAILED                        stop reading, A_STATUS = failed, wait for a new package
 void submitUnit(uint16_t block, const uint8_t unit[])
 {
   FotaStatus before = Fota_GetStatus(&fotaWork);
@@ -453,6 +500,10 @@ void submitUnit(uint16_t block, const uint8_t unit[])
   }
 }
 
+// Device B refused the read.
+//   NO_PACKAGE     normal: Device B is receiving a new file. Pause until Package Ready is set.
+//   other reasons  Device A asked for a wrong block (a bug here), so the update fails. This is
+//                  only in RAM: after a reset the engine continues from its checkpoint.
 void handleReject(uint8_t reason)
 {
   rejectsFromB++;
@@ -470,9 +521,20 @@ void handleReject(uint8_t reason)
   statusFailed = true;
 }
 
-// B_STATUS: New Firmware Available, Package Ready, package number.
-// A new package = the flag rises 0 -> 1, or the package number changes (protocol v1
-// rev 1.1: catches a replacement while the flag is still set). Returns true for a new package.
+// Read Device B's status byte. Returns true if a new package was announced.
+//
+//   bit 0      New Firmware Available
+//   bit 1      Package Ready (0 = no package: FOTA reads pause)
+//   bits 2..7  package number 0..63, +1 for every package stored
+//   Example: 0x97 = number 37, ready, new
+//
+// New package = the flag goes 0 -> 1, or the package number changes (protocol v1 rev 1.1: this
+// catches a replacement while the flag is still set). Only a CHANGE counts, so a flag that
+// stays 1 does not start the update again in every cycle.
+//
+// Then: read the manifest next (manifestRefresh), drop a kept half, start an update if none is
+// running. loop() does not use the file bytes of this answer, because they may already belong
+// to the new package.
 bool handleBStatus(size_t fixedBytes)
 {
   if (responseLength <= fixedBytes) return false;      // 0-byte app payload: keep last status
@@ -514,7 +576,14 @@ bool handleBStatus(size_t fixedBytes)
   return true;
 }
 
-// Status bits and activity from the engine after a reset (FOTA-008, FOTA-013)
+// Called once in setup(): a reset clears our RAM variables, so set them again from the engine,
+// which has read its checkpoint from flash (FOTA-008, FOTA-013).
+//
+//   engine state      A_STATUS      FOTA reads
+//   IDLE              0 idle        no, wait for new firmware
+//   MANIFEST_NEEDED   1 progress    yes: manifest first, then continue the download
+//   READY_FOR_TRIAL   1 progress    no, the image is complete
+//   FAILED            2 failed      no, wait for a new package
 void statusFromEngine(const char *when)
 {
   FotaStatus s = Fota_GetStatus(&fotaWork);
@@ -765,7 +834,10 @@ void putRadioToSleep()
   }
 }
 
-// Wait until the next cycle starts, on a fixed RTC schedule (sleeps in low-power mode)
+// Wait until the next cycle starts, on a fixed RTC schedule (sleeps in low-power mode).
+//   - The RTC is used because millis() stops during sleep.
+//   - Next time = old time + period (not "now" + period), so the cycle time does not drift.
+//   - If the work took longer than one period: count a late cycle, start a new schedule from now.
 void waitForNextCycle()
 {
   uint64_t nowMs = rtcNowMs();

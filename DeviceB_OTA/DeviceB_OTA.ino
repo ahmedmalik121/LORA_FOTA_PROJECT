@@ -26,6 +26,8 @@
 // v4 (2026-12-21): rewritten for protocol v1 / manifest 0x02 / combined 205,056-byte package.
 // v4.1 (2026-12-21): package number in B_STATUS bits 2..7; New Firmware Available cleared
 //       only by a firmware read after a manifest read of the current package (B-FW-011).
+// v4.2 (2026-12-23): clearer log text (B_STATUS, A_STATUS, timing limit, Device A state). No change
+//       to the protocol, the timing or the package handling.
 // =====================================================================================
 
 #include "lfota_protocol.h"
@@ -74,6 +76,7 @@ FotaMonitor    fotaMonitor;
 uint32_t       radioEvents        = 0;   // numbers the log blocks
 uint32_t       lastRequestTimeMs  = 0;
 bool           hadRequestBefore   = false;
+bool           lastRequestWasRead = false;   // last request was a FOTA read (log text only)
 
 // ================================================================ declarations
 void stopWithError(const char *what, int16_t code);
@@ -81,10 +84,11 @@ void listenAgain();
 void printHexBytes(const uint8_t bytes[], size_t count);
 const char *typeName(uint8_t type);
 const char *rejectName(uint8_t reason);
+void printHexByte(uint8_t value);
 void printAStatus(uint8_t status);
 void printBStatus(uint8_t status);
 void printBlockMeaning(uint16_t blockIndex);
-void printStatus();
+void printStatus(bool withBStatus);
 void printHelp();
 void handleSerialCommand();
 void printIgnored(const char *problem, int16_t code, size_t length, float rssi, float snr);
@@ -94,12 +98,17 @@ void printExchange(const RequestInfo &info, size_t requestLength, size_t respons
 
 // ================================================================ setup and loop
 
+// Start-up:
+//   1. packageStoreBegin(): is fw_package.h a new package or the same as before the restart?
+//      New -> New Firmware flag set. Same -> flag restored as it was.
+//   2. Start the radio (stop with an error text if it fails).
+//   3. Listen for the first request. Device B never sends anything on its own (SYS-002).
 void setup()
 {
   Serial.begin(BAUD_RATE);
   delay(SERIAL_START_DELAY_MS);
   Serial.println(LINE_DOUBLE);
-  Serial.println("Device B (ESP32 + SX1262) LoRa FOTA block server, M2 v4.1, protocol v1 rev 1.1");
+  Serial.println("Device B (ESP32 + SX1262) LoRa FOTA block server, M2 v4.2, protocol v1 rev 1.1");
   Serial.println(LINE_DOUBLE);
 
   for (size_t i = 0; i < APP_DATA_MAX_BYTES; i++) bAppData[i] = (uint8_t)i;  // test pattern 00 01 02 ...
@@ -111,7 +120,7 @@ void setup()
   Serial.println(packageIsNewSinceLastStart()
                  ? "          NEW package (not seen before this start): New Firmware Available set"
                  : "          same package as before the last reset: flags restored from NVS");
-  printStatus();
+  printStatus(true);
 
   int16_t result = startRadio();
   if (result != RADIO_OK) stopWithError("radio.begin", result);
@@ -122,6 +131,15 @@ void setup()
   Serial.println("B listening for the first request...");
 }
 
+// Wait for one request from Device A and answer it once:
+//   0. Nothing received: save a pending flag to NVS, look for a serial command.
+//   1. Read the packet. Radio error (e.g. CRC): no answer, listen again.
+//   2. handleRequest() builds the answer. Unknown or malformed packet: no answer.
+//   3. Start the answer REPLY_DELAY_MS (5 ms) after the request, then listen again at once.
+//   4. Only now the slow work: NVS, counters, log.
+//
+// The complete answer must end within 40 ms (app) or 100 ms (FOTA) after the request, because
+// Device A stops listening then. So nothing slow may be done before step 3 is finished.
 void loop()
 {
   if (!isRadioEventWaiting())
@@ -238,28 +256,40 @@ const char *rejectName(uint8_t reason)
   return "?";
 }
 
-void printAStatus(uint8_t status)
+void printHexByte(uint8_t value)
 {
-  Serial.print("0x"); if (status < 0x10) Serial.print('0'); Serial.print(status, HEX);
-  Serial.print(" [");
-  Serial.print((status & A_STATUS_FOTA_IN_PROGRESS) ? "IN_PROGRESS " : "");
-  Serial.print((status & A_STATUS_FOTA_FAILED) ? "FAILED " : "");
-  if ((status & (A_STATUS_FOTA_IN_PROGRESS | A_STATUS_FOTA_FAILED)) == 0) Serial.print("idle ");
-  Serial.print("]");
+  Serial.print("0x"); if (value < 0x10) Serial.print('0'); Serial.print(value, HEX);
 }
 
+// Device A's status byte in words
+//   0x00 idle   0x01 update in progress   0x02 last update failed   0x03 reserved
+void printAStatus(uint8_t status)
+{
+  bool inProgress = (status & A_STATUS_FOTA_IN_PROGRESS) != 0;
+  bool failed     = (status & A_STATUS_FOTA_FAILED) != 0;
+  printHexByte(status);
+  if (inProgress && failed) Serial.print(" = reserved value (both bits set)");
+  else if (inProgress)      Serial.print(" = UPDATE IN PROGRESS");
+  else if (failed)          Serial.print(" = LAST UPDATE FAILED");
+  else                      Serial.print(" = idle, no update");
+}
+
+// Device B's status byte in words: package number (bits 2..7) | ready (bit 1) | new (bit 0)
+//   0x97 = 100101 1 1 -> package #37, ready, new
+//   0x96 = 100101 1 0 -> package #37, ready, firmware read already started
+//   0x00              -> no package
 void printBStatus(uint8_t status)
 {
-  Serial.print("0x"); if (status < 0x10) Serial.print('0'); Serial.print(status, HEX);
-  Serial.print(" [");
-  Serial.print((status & B_STATUS_NEW_FW_AVAILABLE) ? "NEW_FW " : "");
-  Serial.print((status & B_STATUS_PACKAGE_READY) ? "READY " : "NO_PACKAGE ");
-  if (status & B_STATUS_PACKAGE_READY)
+  printHexByte(status);
+  if ((status & B_STATUS_PACKAGE_READY) == 0)
   {
-    Serial.print("pkg#"); Serial.print((status & B_STATUS_PACKAGE_SEQ_MASK) >> B_STATUS_PACKAGE_SEQ_SHIFT);
-    Serial.print(" ");
+    Serial.print(" = NO PACKAGE (Device A must wait)");
+    return;
   }
-  Serial.print("]");
+  Serial.print(" = package #"); Serial.print((status & B_STATUS_PACKAGE_SEQ_MASK) >> B_STATUS_PACKAGE_SEQ_SHIFT);
+  Serial.print(" | READY | ");
+  Serial.print((status & B_STATUS_NEW_FW_AVAILABLE) ? "NEW (firmware not read yet)"
+                                                    : "not new (firmware read started)");
 }
 
 // Explain a block index for the log (fixed numbering only, no manifest parsing)
@@ -277,9 +307,12 @@ void printBlockMeaning(uint16_t blockIndex)
   Serial.print(blockIndex - first + 1); Serial.print(" of max "); Serial.print(MAX_FW_BLOCKS_PER_SLOT);
 }
 
-void printStatus()
+// Print Device A's update state as Device B sees it, the estimated progress and the counters.
+// withBStatus = true also prints Device B's own status byte (start-up and serial commands).
+// The percentage is only an estimate: requested block / 1600 blocks (100 KiB). A 510-unit image
+// therefore ends at about 63 %, not 100 % (WEB-008).
+void printStatus(bool withBStatus)
 {
-  Serial.print("Status  : B_STATUS ");
   uint8_t b = 0;
   if (packageIsReady())
   {
@@ -287,8 +320,15 @@ void printStatus()
     if (newFirmwareFlag()) b |= B_STATUS_NEW_FW_AVAILABLE;
     b |= (uint8_t)((packageSequence() << B_STATUS_PACKAGE_SEQ_SHIFT) & B_STATUS_PACKAGE_SEQ_MASK);
   }
-  printBStatus(b); Serial.println();
-  Serial.print("          Device A FOTA: "); Serial.print(fotaViewStateText(fotaMonitor.state));
+  if (withBStatus)
+  {
+    Serial.print("Device B: B_STATUS "); printBStatus(b); Serial.println();
+  }
+  Serial.print("Device A: ");
+  if (fotaMonitor.state != FOTA_VIEW_ACTIVE) Serial.print(fotaViewStateText(fotaMonitor.state));
+  else if (!packageIsReady())                Serial.print("PAUSED (no package on Device B)");
+  else if (lastRequestWasRead)               Serial.print("DOWNLOADING");
+  else                                       Serial.print("IN PROGRESS, not reading now (paused, or complete and not installed yet)");
   if (fotaMonitor.haveBlock)
   {
     Serial.print(", last firmware block "); Serial.print(fotaMonitor.lastFirmwareBlock);
@@ -313,6 +353,10 @@ void printHelp()
 }
 
 // Serial commands for bench tests. Only called while no radio packet is waiting.
+//   n  acts as if a new package was stored: flag set, package number + 1, same file.
+//      Device A downloads it only if this release is not already complete there.
+//   u  acts as if a new file is being uploaded: no package, Device A pauses. End it with n.
+//   s  print the status      r  reset the counters      other keys: help
 void handleSerialCommand()
 {
   if (!Serial.available()) return;
@@ -343,7 +387,7 @@ void handleSerialCommand()
       Serial.println(LINE_DOUBLE);
       return;
   }
-  printStatus();
+  printStatus(true);
   Serial.println(LINE_DOUBLE);
 }
 
@@ -415,20 +459,23 @@ void printExchange(const RequestInfo &info, size_t requestLength, size_t respons
     Serial.println("...");
   }
   Serial.print("        B_STATUS "); printBStatus(info.bStatus);
-  if (info.clearedNewFwFlag) Serial.print("  <- New Firmware Available CLEARED (first firmware read)");
+  if (info.clearedNewFwFlag) Serial.print("  <- NEW flag cleared now");
   Serial.println();
   Serial.print("        timing: reply started "); Serial.print(turnaroundMs);
   Serial.print(" ms after request, took "); Serial.print(sendTimeMs);
   Serial.print(" ms, ended ~"); Serial.print(turnaroundMs + sendTimeMs);
   Serial.print(" ms after request");
-  if (turnaroundMs + sendTimeMs > RESPONSE_DEADLINE_MS) Serial.print("  WARNING: over 100 ms");
+  uint32_t limitMs = (info.requestType == TYPE_APP_REQ) ? A_RX_WINDOW_APP_MS : A_RX_WINDOW_FOTA_MS;
+  Serial.print(", limit "); Serial.print(limitMs);
+  Serial.print(turnaroundMs + sendTimeMs > limitMs ? " ms: TOO LATE" : " ms: OK");
   Serial.println();
   if (sendResult != RADIO_OK)
   {
     Serial.print("        SEND FAILED, RadioLib code "); Serial.println(sendResult);
   }
   Serial.println(LINE_SINGLE);
-  printStatus();
+  lastRequestWasRead = (info.requestType != TYPE_APP_REQ);
+  printStatus(false);              // B_STATUS is already printed above
   Serial.println(LINE_DOUBLE);
   Serial.println();
 }

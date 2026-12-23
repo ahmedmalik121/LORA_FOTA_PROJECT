@@ -175,7 +175,20 @@ static int findFreeSlot(uint8_t page, int fromSlot)
   return PAGE_FULL;
 }
 
-/* Find the latest valid record and the next write position. No flash writes. */
+/* Find the newest checkpoint after a reset. Only reads flash, never writes.
+ *
+ * Called: once, by Fota_Init().
+ *
+ * Steps:
+ *   1. Read all 24 positions (2 journal pages x 12). Damaged or empty ones are skipped.
+ *   2. The valid checkpoint with the highest sequence number is the newest.
+ *   3. Remember where the next checkpoint will be written.
+ *   4. Use it only if it belongs to the current target slot. A checkpoint for slot B means
+ *      nothing when the target is slot A (FOTA-008).
+ *
+ * Result in w: checkpointState (CK_NONE if nothing usable), committedPages, reason, manifest,
+ *              journalSeq, journalPage, journalNextSlot.
+ */
 static void journalLoad(FotaWorkArea *w)
 {
   int found = 0;
@@ -225,7 +238,29 @@ static void journalLoad(FotaWorkArea *w)
   }
 }
 
-/* Write a new snapshot record. Returns 1 on success. */
+/* Save one checkpoint (record) in the journal. Returns 1 on success, 0 on a flash error.
+ *
+ * Called: when a new manifest is accepted (0 pages), after every firmware page written to
+ *         the slot (16 units), at the end (COMPLETE), and when an update fails (FAILED).
+ *
+ * One checkpoint = 168 bytes:
+ *   bytes 0..3      4   magic number "FFCK" = this is a checkpoint
+ *   bytes 4..7      4   sequence number, +1 each time (the highest one is the newest)
+ *   byte  8         1   record version
+ *   byte  9         1   target slot (0 = A, 1 = B)
+ *   byte  10        1   state (1 = staging, 2 = complete, 3 = failed)
+ *   byte  11        1   reason of a failure (0 = none)
+ *   bytes 12..13    2   committed pages = 2 KiB firmware pages safely in the slot
+ *   bytes 14..15    2   reserved (zero)
+ *   bytes 16..31   16   reserved for the M3 boot state (zero)
+ *   bytes 32..159 128   full copy of the manifest (to recognise the same release)
+ *   bytes 160..163  4   CRC-32 of bytes 0..159 (finds a damaged checkpoint)
+ *   bytes 164..167  4   padding (zero), because flash is written in steps of 8 bytes
+ *
+ * Where: 2 journal pages (0x0800C000 and 0x0800C800) with 12 checkpoints each. The new one
+ *        goes to the next empty position. If the page is full, the OTHER page is erased and
+ *        used, so the last good checkpoint is never erased (safe against a power cut).
+ */
 static int journalWrite(FotaWorkArea *w, uint8_t stagingState, uint8_t reason)
 {
   uint8_t page = w->journalPage;
@@ -296,7 +331,21 @@ static void failUpdate(FotaWorkArea *w, uint8_t reason, int persist)
   if (persist) (void)journalWrite(w, CK_FAILED, reason);
 }
 
-/* Manifest checks of V1.19 Section 4.2, signature last (the slow one) */
+/* Check the 128-byte manifest before any firmware is accepted (V1.19 Section 4.2).
+ * Returns FOTA_REASON_NONE if it is good, otherwise the reason of the rejection.
+ *
+ * Order of the checks (fast ones first, the slow signature check last):
+ *   1. byte  0         format must be 0x02                      -> MANIFEST_FORMAT
+ *   2. bytes 1..2      hardware ID must be this board           -> HARDWARE_ID
+ *   3. bytes 9..12     run address must be the inactive slot    -> EXEC_ADDRESS
+ *   4. bytes 7..8      unit count must be 1..800                -> UNIT_COUNT
+ *   5. bytes 5..6      security version must not be too low     -> SECURITY_VERSION
+ *   6. bytes 109..127  padding must be all zero                 -> PADDING
+ *   7. bytes 45..108   ECDSA P-256 signature over bytes 0..44   -> SIGNATURE
+ *
+ * The signed bytes contain the SHA-256 of the image, so one signature protects the whole
+ * firmware: stagedImageMatches() compares the image with that hash at the end.
+ */
 static uint8_t checkManifest(const FotaWorkArea *w, const uint8_t *m)
 {
   FotaSha256 sha;
@@ -342,8 +391,21 @@ static int stagedImageMatches(const FotaWorkArea *w)
   return memcmp(hash, &w->manifest[FOTA_MANIFEST_POS_SHA256], sizeof(hash)) == 0;
 }
 
-/* Erase, program, read back and verify the buffered page; then checkpoint it.
-   After the last page: final image hash and "ready for trial". */
+/* Write the RAM page buffer (up to 16 units = 2 KiB) to the inactive slot (FOTA-006).
+ *
+ * Called: by submitFirmware() when the buffer has 16 units, or with the last unit of the image.
+ *
+ * Steps (the order is important for power cuts):
+ *   1. Erase the flash page, program it, read it back and compare. Up to 2 tries.
+ *   2. Only then save the checkpoint "committed pages + 1".
+ *   3. After the last page: check the SHA-256 of the whole image, then save COMPLETE.
+ *
+ * Power cut before the checkpoint is complete: this page is downloaded again.
+ * Power cut after it: the download continues with the next page.
+ *
+ * Result in w->state: FIRMWARE_NEEDED (more to do), READY_FOR_TRIAL, or FAILED with the
+ *                     reason FLASH_ERROR or IMAGE_HASH.
+ */
 static void commitPage(FotaWorkArea *w)
 {
   uint32_t address = slotAddress(w->targetSlot) + (uint32_t)w->committedPages * FOTA_FLASH_PAGE_BYTES;
@@ -433,6 +495,15 @@ static FotaResult makeResult(const FotaWorkArea *w, uint8_t code, uint8_t reason
 
 /* ================================================================ submissions */
 
+/* Handle a received manifest: is it valid, and is it the same release as the checkpoint?
+ *
+ *   not valid                              -> FAILED (RAM only, the old checkpoint is kept)
+ *   same as checkpoint, image complete     -> READY_FOR_TRIAL at once, nothing to download
+ *   same as checkpoint, image not complete -> ACCEPTED, continue after the saved pages
+ *   different, or the last try had failed  -> ACCEPTED, start again from unit 1
+ *
+ * "Same" = all 128 bytes are equal, including the signature.
+ */
 static FotaResult submitManifest(FotaWorkArea *w, const uint8_t *unit)
 {
   uint8_t reason = checkManifest(w, unit);
@@ -481,6 +552,18 @@ static FotaResult submitManifest(FotaWorkArea *w, const uint8_t *unit)
   return makeResult(w, FOTA_RESULT_ACCEPTED, FOTA_REASON_NONE);
 }
 
+/* Handle one 128-byte firmware unit. blockIndex = package block of its first half (even).
+ *
+ *   no verified manifest yet            -> REJECTED, WRONG_STATE
+ *   odd block or outside the image      -> REJECTED, BAD_BLOCK
+ *   unit already stored                 -> DUPLICATE, nothing changes
+ *   later than the next expected unit   -> REJECTED, OUT_OF_ORDER (no holes in the image)
+ *   page would be full, energy too low  -> PAUSED, the unit is NOT stored (asked again later)
+ *   next expected unit                  -> copied to the RAM page buffer; if the page is now
+ *                                          full, or it is the last unit: commitPage()
+ *
+ * Units in the RAM buffer are lost at a reset (at most 16 units = 1 page).
+ */
 static FotaResult submitFirmware(FotaWorkArea *w, uint16_t blockIndex, const uint8_t *unit)
 {
   uint16_t first = firstFirmwareBlock(w->targetSlot);
@@ -524,6 +607,17 @@ static FotaResult submitFirmware(FotaWorkArea *w, uint16_t blockIndex, const uin
 
 /* ================================================================ public API */
 
+/* Start the engine. Call once after every reset, before the other functions.
+ * Only reads flash. Target slot = the slot that is NOT running.
+ *
+ *   checkpoint in the journal      state after the reset
+ *   none                           IDLE              (wait for new firmware)
+ *   STAGING  (not complete)        MANIFEST_NEEDED   (read the manifest again, then continue)
+ *   COMPLETE (verified)            READY_FOR_TRIAL   (nothing to download)
+ *   FAILED                         FAILED            (a new manifest starts again)
+ *
+ * The slot itself is not checked here: the engine trusts the journal.
+ */
 uint32_t Fota_Init(FotaWorkArea *work)
 {
   memset(work, 0, sizeof(*work));

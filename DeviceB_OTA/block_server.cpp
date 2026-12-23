@@ -9,7 +9,11 @@
 static bool    manifestReadSeen = false;
 static uint8_t manifestReadSeq  = 0;
 
-// Current B_STATUS byte from the package store flags
+// Make the B_STATUS byte from the package store flags.
+//   bit 0      New Firmware Available
+//   bit 1      Package Ready
+//   bits 2..7  package number (0..63)
+//   No package: the whole byte is 0.
 static uint8_t currentBStatus()
 {
   uint8_t status = 0;
@@ -22,7 +26,8 @@ static uint8_t currentBStatus()
   return status;
 }
 
-// Append B's application payload (status byte + free bytes) at response[position].
+// Append B's application payload at response[position]: B_STATUS + 0..15 app bytes.
+// Every answer ends with it, also firmware answers and rejects.
 // Returns the new response length.
 static size_t appendAppPayload(uint8_t response[], size_t position, uint8_t bStatus,
                                const uint8_t bAppData[], size_t bAppDataLength)
@@ -33,8 +38,12 @@ static size_t appendAppPayload(uint8_t response[], size_t position, uint8_t bSta
   return position;
 }
 
-// Read rules of spec section 6, in order. Returns 0 if the read is allowed,
-// otherwise the reject reason.
+// May this block be read? Returns 0 if yes, otherwise the reject reason.
+// Rules of the protocol spec section 6, in this order:
+//   1. no complete package stored                       -> NO_PACKAGE
+//   2. read goes past the end of the file (3204 blocks) -> OUT_OF_FILE
+//   3. 128-byte read at an odd block                    -> ODD_INDEX
+//   4. read crosses from the slot A to the slot B part  -> CROSSES_REGION
 static uint8_t checkRead(uint8_t requestType, uint16_t blockIndex)
 {
   bool isRead128 = (requestType == TYPE_FOTA_REQ_128);
@@ -47,6 +56,20 @@ static uint8_t checkRead(uint8_t requestType, uint16_t blockIndex)
   return 0;
 }
 
+// Build the answer to one received packet. Returns its length (0 = send nothing).
+//
+//   1. Header: at least 2 bytes, first byte 0x11, known type, 0..16 app bytes.
+//      Anything else is ignored without an answer (info.ignoreReason says why).
+//   2. Read A_STATUS (first app byte) for the monitor.
+//   3. APP_REQ: answer APP_RSP with our app payload.
+//   4. FOTA read: checkRead(). Not allowed -> FOTA_REJECT with the reason.
+//   5. Allowed: copy 64 or 128 bytes from file offset block x 64 into the answer.
+//
+// New Firmware flag (B-FW-011): it stays set while the manifest is read. The first FIRMWARE
+// read after a manifest read of the CURRENT package clears it, and this same answer already
+// carries the cleared flag.
+//
+// Device B never looks inside the file. It only knows the fixed block numbers.
 size_t handleRequest(const uint8_t request[], size_t requestLength,
                      const uint8_t bAppData[], size_t bAppDataLength,
                      uint8_t response[], RequestInfo &info)
@@ -148,6 +171,19 @@ void fotaMonitorReset(FotaMonitor &monitor)
   monitor.lastSlot = '-';
 }
 
+// Follow Device A's update from its requests and status bits (WEB-008, WEB-009).
+//
+//   Progress = requested firmware block / 1600 blocks. Kept while the update is paused.
+//
+//   A_STATUS                                                  state
+//   failed = 1                                                FAILED
+//   in progress = 1                                           ACTIVE
+//   both 0, after a firmware read and "in progress" was seen  SUCCESS
+//   both 0, otherwise                                         IDLE (SUCCESS stays SUCCESS)
+//
+// Note for M2: SUCCESS means "installed and activated", which only comes with M3. If the
+// checkpoints of Device A are erased by hand, its status also goes from 1 to 0, and SUCCESS
+// is shown although nothing was installed.
 void fotaMonitorUpdate(FotaMonitor &monitor, const RequestInfo &info)
 {
   if (!info.shouldReply) return;

@@ -35,6 +35,16 @@ static void saveNewFwFlag()
   nvsWritePending = false;
 }
 
+// Called once at start-up: is the package in fw_package.h new, or the same as before?
+//
+//   1. Fingerprint = first 8 bytes of the SHA-256 of the whole file.
+//   2. Compare it with the fingerprint saved in NVS (kept during a restart or power cut).
+//        different -> new package: number + 1, New Firmware flag set, all saved in NVS
+//        same      -> only a restart: number and flag are restored as they were
+//   The very first package ever gets number 0.
+//
+// This is only bookkeeping ("same file or not"), not security. The signature is checked by
+// Device A.
 bool packageStoreBegin()
 {
   uint8_t hash[SHA256_BYTES];
@@ -71,6 +81,7 @@ bool packageIsReady()
   return packageReady;
 }
 
+// Copy bytes of the package file. The range was already checked by checkRead() in block_server.cpp.
 void packageCopy(uint32_t offset, uint8_t destination[], size_t length)
 {
   memcpy(destination, &FW_PACKAGE[offset], length);
@@ -81,6 +92,8 @@ bool newFirmwareFlag()
   return newFwAvailable;
 }
 
+// Clear the New Firmware flag in RAM only. Writing NVS is slow and this runs while an answer is
+// being built, so packageStoreService() saves it after the answer was sent.
 void clearNewFirmwareFlag()
 {
   if (!newFwAvailable) return;
@@ -88,6 +101,7 @@ void clearNewFirmwareFlag()
   nvsWritePending = true;        // written by packageStoreService() after the response
 }
 
+// Save a changed flag to NVS. Called when no answer is waiting to be sent.
 void packageStoreService()
 {
   if (nvsWritePending) saveNewFwFlag();
@@ -108,6 +122,7 @@ bool packageIsNewSinceLastStart()
   return newSinceLastStart;
 }
 
+// Serial command 'u': as if a new file is being uploaded. No package, flag cleared.
 void simulateReplacementStart()
 {
   packageReady = false;          // B-FW-009: nothing served while a replacement arrives
@@ -115,6 +130,8 @@ void simulateReplacementStart()
   saveNewFwFlag();
 }
 
+// Serial command 'n': as if a new file was stored completely. Package ready, flag set,
+// number + 1. The file itself stays the same.
 void simulateReplacementDone()
 {
   packageReady = true;           // B-FW-011: a completed replacement sets the flag again
