@@ -34,6 +34,8 @@
 //    an update runs, reset cause at start-up, -705 radio diagnostics, summary labels fixed.
 // v2.2 (2026-12-21): clearer log: A->B / B->A / engine lines, unit numbers, RAM page buffer
 //    fill, flash pages, % and units left, resume explanation after a reset.
+// v2.3 (2026-12-23): backoff fix: a good APP_RSP no longer resets the lost FOTA response counter.
+// v2.4 (2026-12-23): log fix: APP_LOG_EVERY_CYCLES = 1 now prints every cycle (it printed none).
 // =====================================================================================
 
 #include <string.h>
@@ -44,7 +46,7 @@
 #include "fota_engine.h"
 
 // ---- Main settings ----
-const uint32_t CYCLE_PERIOD_MS     = 700;     // 10000 = agreed design; 200 = fast bench test
+const uint32_t CYCLE_PERIOD_MS     = 700;    // 10000 = agreed design; 200 = fast bench test
 const bool     LOG_ENABLED         = true;    // false when measuring current
 const bool     START_FRESH_AT_BOOT = false;   // true = erase the FOTA checkpoints at start-up (test only)
 
@@ -72,7 +74,7 @@ const uint32_t SERIAL_START_DELAY_MS  = 1000;
 const uint32_t MISSES_BEFORE_BACKOFF  = 30;     // lost FOTA responses in a row (spec section 7)
 const uint32_t BACKOFF_EVERY_CYCLES   = 6;      // then one FOTA request every 6th cycle
 const uint32_t PROGRESS_EVERY_UNITS   = 50;     // progress line every N units
-const uint32_t APP_LOG_EVERY_CYCLES   = 25;     // when no update runs, print every Nth cycle
+const uint32_t APP_LOG_EVERY_CYCLES   = 1;      // when no update runs, print every Nth cycle (1 = all)
 const uint32_t MIN_SLEEP_MS           = 10;
 const uint32_t EARLY_WAKE_MAX_WAIT_MS = 1000;
 const uint32_t SLEEP_CHECK_MS         = 100;
@@ -175,7 +177,7 @@ void setup()
   startLog();
   Log.println();
   Log.println("================================================================");
-  Log.println("Device A LoRa FOTA, M2 v2.2 (V1.19, protocol v1 rev 1.1, page checkpoints)");
+  Log.println("Device A LoRa FOTA, M2 v2.4 (V1.19, protocol v1 rev 1.1, page checkpoints)");
   Log.println("================================================================");
   printResetCause();
 
@@ -249,7 +251,9 @@ void loop()
     printExchange(plan, r, rssi, snr, code);
     return;
   }
-  missesInARow = 0;
+  // Only a good FOTA response ends the backoff. A good APP_RSP does not: on a weak link the
+  // short app packets can arrive while the long FOTA responses are still lost.
+  if (plan.type != TYPE_APP_REQ) missesInARow = 0;
   printExchange(plan, r, rssi, snr, code);
   // B_STATUS first: if Device B announces a new package, the file bytes in this response
   // may already come from it, so they are not used (the manifest is read again).
@@ -576,7 +580,7 @@ void printExchange(const RequestPlan &plan, ExchangeResult r, float rssi, float 
   bool fota = plan.type != TYPE_APP_REQ;
   bool ok = (r == EXCHANGE_OK) && responseLength >= APP_FIXED_BYTES;
   // App-only cycles are printed every APP_LOG_EVERY_CYCLES, but all cycles while an update runs
-  if (!fota && ok && !fotaActive && (cycleNumber % APP_LOG_EVERY_CYCLES) != 1 && cycleNumber > 3) return;
+  if (!fota && ok && !fotaActive && ((cycleNumber - 1) % APP_LOG_EVERY_CYCLES) != 0 && cycleNumber > 3) return;
 
   Log.println();                                   // blank line before every exchange
   Log.print("#"); Log.print(cycleNumber); Log.print("  A->B  "); Log.print(typeName(plan.type));
@@ -611,7 +615,7 @@ void printExchange(const RequestPlan &plan, ExchangeResult r, float rssi, float 
     Log.print(", standby after timeout "); Log.print(d.standbyResult);
     Log.print(", waited "); Log.print(d.waitMs); Log.println(" ms");
   }
-  if (missesInARow == MISSES_BEFORE_BACKOFF)
+  if (fota && missesInARow == MISSES_BEFORE_BACKOFF)
   {
     Log.println("      30 lost FOTA responses in a row: one FOTA request every 6th cycle from now");
   }

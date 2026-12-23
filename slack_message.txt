@@ -1,0 +1,66 @@
+LoRa FOTA project: kickoff
+
+System
+
+
+• Device A: STM32WLE5. It sleeps, wakes every 10 s, sends 16 bytes and waits for a 16-byte reply..
+• Device B: ESP32 with a LoRa radio (SX1262/LLCC68). It is always receiving, only replies, and never transmits on its own..
+• Radio: 868 MHz, 125 kHz, SF5, CR 4/5. Both sides use the same preamble, header, CRC and sync word..
+• Goal: Device B sends a signed firmware image to Device A over LoRa, and Device A installs it safely..
+
+Agreed design
+
+
+• Flash map: bootloader 50 KB (0x08000000), NVM 2 KB (0x0800C800), slot A 100 KB (0x0800D000), slot B 100 KB (0x08026000), boot state 4 KB (0x0803F000)..
+• The application runs directly from either slot, so each release is built and signed for both slots..
+• Device B stores both images (about 200 KB) and sends one 128-byte fragment per 10 s reply..
+• Device A requests from fragment 1 for slot A, or from the slot B offset (e.g. 1000)..
+• Device A writes to the inactive slot, updates SHA-256 per fragment, and saves the fragment count and hash state in flash so it can resume after a reset..
+• The ECDSA P-256 signature is created on a PC. It is checked by the application before install and by the bootloader before running..
+• The bootloader is fixed (never updated over the air), built in STM32CubeIDE, up to 50 KB, with pending/confirmed state and rollback..
+• The application is built in Arduino IDE with RadioLib on both devices..
+• Out of scope: link encryption and pairing, web interface, HTTPS download, anti-rollback..
+
+Milestone 1: Reference setup (start now)
+Build from scratch; we do not use the client’s firmware.
+
+
+1. Device A: STM32WLE5 with the Arduino STM32 core and RadioLib (STM32WLx class; confirm it works first). Sleep, wake every 10 s, send 16 bytes, wait for the reply with a timeout. Log cycle, RX data, RSSI, SNR and timeouts over UART..
+2. Device B: ESP32 with RadioLib, continuous receive, immediate 16-byte reply. Log RX data, RSSI, SNR and reply sent..
+3. Slot builds: link the Arduino application at 0x0800D000 and at 0x08026000 with the vector table offset set. Test both with a small jump stub at 0x08000000. Document the method..
+
+Done when you have 100 consecutive exchanges logged on both sides, the map files for both slot builds, both builds booting through the stub, and a log or video I can share.
+
+Milestone 2: Image transfer and verification
+
+
+• PC tool to sign images for both slots..
+• Device B serves fragments by index from the correct image, including a short final fragment, and advertises the available version..
+• Device A requests one fragment per cycle, writes to the inactive slot, updates the hash and saves progress..
+• Signature check of the full image on Device A..
+
+Done when a full image transfers and verifies, the transfer resumes after a power cut at 3 points, and modified or unsigned images are rejected.
+
+Milestone 3: Bootloader and OTA
+
+
+• Bootloader of up to 50 KB with verification, slot selection, pending/confirmed state and rollback..
+• Application functions: start update, write fragment, get resume point, verify, install, confirm boot..
+
+Done when power cuts during install still leave the device booting a valid image, an image that never confirms rolls back, and a full update over LoRa works. Deliver a short document covering the flash map, package format, signing steps and how to use the functions.
+
+Rules
+
+
+• Every wait has a timeout, and every RadioLib call checks its return code..
+• No magic numbers; units go in constant names (e.g. RX_TIMEOUT_MS)..
+• No dynamic allocation after init. ISRs only set flags..
+• Keep the radio driver separate from the application logic..
+• All flash writes go through one function that checks the address range..
+
+Reporting
+
+
+• Each update covers what is done, test results (hardware, firmware version, setup, values), blockers, and what is next..
+• Say “ready for bench test” until it has been tested with recorded results..
+• Ask before changing anything in the agreed design..
