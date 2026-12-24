@@ -38,21 +38,21 @@ python lfota.py export-header --in release_r7\bad_image\bad_image.bin --note "TE
 
 
 BAD PACKAGE: MANIFEST CHANGED (SIGNATURE)
-mkdir release_rN\bad_manifest
-python lfota.py tamper --in release_rN\correct_image\fota_package_rN.bin --mode manifest --out release_rN\bad_manifest\bad_manifest.bin
-python lfota.py export-header --in release_rN\bad_manifest\bad_manifest.bin --note "TEST manifest" --out release_rN\bad_manifest\fw_package.h
+mkdir release_r7\bad_manifest
+python lfota.py tamper --in release_r7\correct_image\fota_package_r7.bin --mode manifest --out release_r7\bad_manifest\bad_manifest.bin
+python lfota.py export-header --in release_r7\bad_manifest\bad_manifest.bin --note "TEST manifest" --out release_r7\bad_manifest\fw_package.h
 
 
 BAD PACKAGE: PADDING CHANGED (PADDING)
-mkdir release_rN\bad_padding
-python lfota.py tamper --in release_rN\correct_image\fota_package_rN.bin --mode padding --out release_rN\bad_padding\bad_padding.bin
-python lfota.py export-header --in release_rN\bad_padding\bad_padding.bin --note "TEST padding" --out release_rN\bad_padding\fw_package.h
+mkdir release_r7\bad_padding
+python lfota.py tamper --in release_r7\correct_image\fota_package_r7.bin --mode padding --out release_r7\bad_padding\bad_padding.bin
+python lfota.py export-header --in release_r7\bad_padding\bad_padding.bin --note "TEST padding" --out release_r7\bad_padding\fw_package.h
 
 
 BAD PACKAGE: SLOTS SWAPPED (EXEC_ADDRESS)
-mkdir release_rN\bad_slot
-python lfota.py tamper --in release_rN\correct_image\fota_package_rN.bin --mode swap-slots --out release_rN\bad_slot\bad_slot.bin
-python lfota.py export-header --in release_rN\bad_slot\bad_slot.bin --note "TEST swap-slots" --out release_rN\bad_slot\fw_package.h
+mkdir release_r7\bad_slot
+python lfota.py tamper --in release_r7\correct_image\fota_package_r7.bin --mode swap-slots --out release_r7\bad_slot\bad_slot.bin
+python lfota.py export-header --in release_r7\bad_slot\bad_slot.bin --note "TEST swap-slots" --out release_r7\bad_slot\fw_package.h
 
 
 

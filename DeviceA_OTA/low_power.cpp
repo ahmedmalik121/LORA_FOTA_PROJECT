@@ -1,7 +1,5 @@
 // =====================================================================================
-// low_power.cpp  -  see low_power.h. Taken from the Milestone 1 low-power ping-pong
-// sketch (measured on the Wio-E5 PCB: sleep diag clk 1 MHz, LP regulator ON,
-// HSI/HSE/PLL off, flash power-down on, DBGMCU 0).
+// low_power.cpp  -  see low_power.h
 // =====================================================================================
 #include <Arduino.h>
 #include <STM32RTC.h>
@@ -54,6 +52,7 @@ static void captureDiagnostics()
   diagnostics.dbgmcuCr    = DBGMCU->CR;
 }
 
+// Start the RTC and its alarm, and prepare the chip for a low sleep current
 bool startLowPower()
 {
   clockSwitchAllowed = (__HAL_RCC_GET_SYSCLK_SOURCE() == RCC_SYSCLKSOURCE_STATUS_MSI);
@@ -79,6 +78,7 @@ bool startLowPower()
   return clockSwitchAllowed;
 }
 
+// RTC time in milliseconds (keeps counting during sleep)
 uint64_t rtcNowMs()
 {
   uint32_t subSecondsMs = 0;
@@ -86,6 +86,9 @@ uint64_t rtcNowMs()
   return (uint64_t)seconds * MS_PER_SECOND_LP + subSecondsMs;
 }
 
+// Sleep until wakeRtcMs or until *wakeEarlyFlag becomes true:
+//   1. set the RTC alarm   2. wait for the log, slow down to 1 MHz, low-power regulator
+//   3. sleep               4. back to 48 MHz
 void lowPowerSleepUntil(uint64_t wakeRtcMs, volatile bool *wakeEarlyFlag)
 {
   // RTC alarm at the wake-up time (ms resolution): the timeout of this sleep
@@ -151,6 +154,7 @@ void lowPowerSleepUntil(uint64_t wakeRtcMs, volatile bool *wakeEarlyFlag)
   rtc.disableAlarm();
 }
 
+// Chip state during the last sleep, for the log
 SleepDiagnostics lastSleepDiagnostics()
 {
   return diagnostics;

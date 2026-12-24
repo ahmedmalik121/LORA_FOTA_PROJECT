@@ -1,9 +1,8 @@
 // =====================================================================================
 // flash_driver.h  -  lowest level flash access (STM32WL registers / HAL)
 //
-// Only flash_store.cpp may call these functions: it checks every address first.
-// The STM32WL version is flash_driver_stm32wl.cpp. The PC simulation test has its own
-// version that behaves like STM32WL flash (and can cut the power at any step).
+// Called by fota_platform_stm32wl.cpp, which checks every address first.
+// Implementation: flash_driver_stm32wl.cpp
 // =====================================================================================
 #pragma once
 #include <stdint.h>

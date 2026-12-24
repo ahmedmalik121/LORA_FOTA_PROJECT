@@ -1,41 +1,31 @@
 // =====================================================================================
-// Device A  -  Wio-E5 custom PCB "LoraCare V1.0" (STM32WLE5JC)  -  LoRa FOTA, M2 v2
+// Device A  -  LoRa FOTA application (Wio-E5 module, STM32WLE5JC)
 //
-// Client spec V1.19 + "LoRa FOTA protocol specification v1" (Part 1, unencrypted).
-// One request per cycle (CYCLE_PERIOD_MS). Device A owns the LoRa transport; the FOTA
-// engine (fota_engine.c, will move into the bootloader in M3) owns verification,
-// staging writes and checkpoints.
+// Device A starts every exchange. In each cycle (CYCLE_PERIOD_MS) it sends one request,
+// waits for one answer from Device B and sleeps until the next cycle.
 //
-//   - Every cycle: APP_REQ, or a FOTA read (FOTA_REQ_64 / FOTA_REQ_128) when an update runs.
-//     The first application byte is A_STATUS (bit 0 FOTA in progress, bit 1 FOTA failed).
-//   - Device B's B_STATUS: New Firmware Available rising 0 -> 1 starts an update, or makes
-//     a running update re-read the manifest (V1.17). Package Ready = 0 pauses FOTA reads.
-//   - Manifest of the INACTIVE slot (block 0 or 1602) as 1 x 128 or 2 x 64 bytes, then the
-//     firmware units the engine asks for (nextBlock), as 128 bytes or 2 x 64 bytes.
-//     64-byte halves are joined here into 128-byte units (FOTA-005).
-//   - Every 128-byte unit goes to Fota_SubmitUnit(); its result says what to read next.
-//   - READY_FOR_TRIAL: the image is complete and verified. Installing it (trial boot,
-//     confirm, rollback) is Milestone 3 (bootloader); in M2 Device A only reports it.
-//   - After a reset the engine resumes from its checkpoint (manifest re-read, then
-//     first firmware block + 32 x committed pages).
+//   - Request: application data only, or application data + a firmware read.
+//   - The first application byte tells the other side the update status (A_STATUS / B_STATUS).
+//   - When Device B announces a new package, Device A reads the manifest for its inactive slot
+//     and then the firmware, one 128-byte unit after the other (1 x 128 or 2 x 64 bytes).
+//   - Every unit goes to the FOTA engine. The engine checks the signature, writes the flash,
+//     saves checkpoints and says which block is needed next.
+//   - After a reset the download continues after the last saved flash page.
+//   - When all units are stored and the SHA-256 is correct, the image is ready for installation.
 //
-// Settings below: CYCLE_PERIOD_MS (10000 design / 200 bench), FIRMWARE_READ_SIZE
-// (128 / 64 / mixed), MANIFEST_AS_TWO_64, START_FRESH_AT_BOOT, LOG_ENABLED.
+// Files:
+//   lfota_protocol.h           packet layout, IDENTICAL copy in Device B
+//   radio_link.*               radio functions (the only part that uses RadioLib)
+//   low_power.*                Low-power Sleep and RTC time
+//   fota_engine.*              manifest check, page writes, checkpoints
+//   fota_config.h              flash map, package and manifest layout
+//   fota_sha256.*              SHA-256
+//   fota_platform*             connects the engine to the flash driver
+//   flash_driver*              erase, write and checked read of the flash
+//   ota_public_key.h           public key, made by "lfota.py keygen"
 //
-// Files: lfota_protocol.h (identical to Device B), fota_engine.* fota_config.h
-//        fota_platform.h fota_sha256.* (engine, identical to the PC-tested copy),
-//        fota_platform_stm32wl.cpp, flash_driver*, radio_link.*, low_power.*,
-//        ota_public_key.h (YOUR key from lfota.py keygen)
-// Libraries: RadioLib 8.x, STM32RTC, micro-ecc (micro-ecc-lfota.zip)
-// Board: LoRa boards -> LoRa-E5 mini, App flash slot -> Slot A (booted through the stub)
-// v2 (2026-12-21): rewritten for V1.19 (manifest 0x02, combined package, page checkpoints),
-//    protocol v1 rev 1.1 (package number in B_STATUS bits 2..7).
-// v2.1 (2026-12-21, after bench tests): blank line per exchange, all exchanges printed while
-//    an update runs, reset cause at start-up, -705 radio diagnostics, summary labels fixed.
-// v2.2 (2026-12-21): clearer log: A->B / B->A / engine lines, unit numbers, RAM page buffer
-//    fill, flash pages, % and units left, resume explanation after a reset.
-// v2.3 (2026-12-23): backoff fix: a good APP_RSP no longer resets the lost FOTA response counter.
-// v2.4 (2026-12-23): log fix: APP_LOG_EVERY_CYCLES = 1 now prints every cycle (it printed none).
+// Arduino IDE: board LoRa boards -> LoRa-E5 mini, App flash slot -> Slot A
+// Libraries:   RadioLib, STM32duino RTC, micro-ecc-lfota
 // =====================================================================================
 
 #include <string.h>
@@ -46,18 +36,18 @@
 #include "fota_engine.h"
 
 // ---- Main settings ----
-const uint32_t CYCLE_PERIOD_MS     = 700;     // 10000 = agreed design; 200 = fast bench test
+const uint32_t CYCLE_PERIOD_MS     = 200;     // time between two requests (10000 = normal; 200 = fast test download)
 const bool     LOG_ENABLED         = true;    // false when measuring current
-const bool     START_FRESH_AT_BOOT = false;   // true = erase the FOTA checkpoints at start-up (test only)
+const bool     START_FRESH_AT_BOOT = true;   // true = erase the FOTA checkpoints at start-up (test only)
 
 enum ReadSize : uint8_t
 {
   READ_ALWAYS_128,     // one 128-byte read per unit (normal)
   READ_ALWAYS_64,      // two 64-byte reads per unit (low-energy mode)
-  READ_MIXED,          // even units 128, odd units 2 x 64 (B.5 test: mixed reads)
+  READ_MIXED,          // even units 128, odd units 2 x 64 (mixed reads)
 };
 const ReadSize FIRMWARE_READ_SIZE  = READ_ALWAYS_128;
-const bool     MANIFEST_AS_TWO_64  = false;   // true = manifest as 2 x 64 bytes (B.5 test)
+const bool     MANIFEST_AS_TWO_64  = false;   // true = manifest as 2 x 64 bytes
 const size_t   A_APP_DATA_BYTES    = 15;      // free app bytes after A_STATUS (0..15); 15 = full size
 
 // ---- Idle mode ----
@@ -71,7 +61,7 @@ const IdleMode IDLE_MODE           = IDLE_LP_SLEEP_1MHZ;
 // ---- Other settings ----
 const uint32_t BAUD_RATE              = 115200;
 const uint32_t SERIAL_START_DELAY_MS  = 1000;
-const uint32_t MISSES_BEFORE_BACKOFF  = 30;     // lost FOTA responses in a row (spec section 7)
+const uint32_t MISSES_BEFORE_BACKOFF  = 30;     // lost FOTA responses in a row
 const uint32_t BACKOFF_EVERY_CYCLES   = 6;      // then one FOTA request every 6th cycle
 const uint32_t PROGRESS_EVERY_UNITS   = 50;     // progress line every N units
 const uint32_t APP_LOG_EVERY_CYCLES   = 1;      // when no update runs, print every Nth cycle (1 = all)
@@ -81,11 +71,11 @@ const uint32_t SLEEP_CHECK_MS         = 100;
 const uint32_t HZ_PER_MHZ             = 1000000;
 const uint32_t PERCENT_FULL           = 100;
 
-// ---- Serial log pins (custom PCB: only PA2 is wired to the TTL converter) ----
+// ---- Serial log pins (only PA2 is wired to the serial converter) ----
 const uint32_t LOG_TX_PIN             = PA2;
 const uint32_t LOG_RX_PIN             = PA3;
 
-// ---- OUR test PCB only: LED on PA15 (lit after reset) ----
+// ---- LED on PA15 (lit after reset) ----
 const bool     OUR_TEST_PCB_HAS_LED_ON_PA15 = true;
 const uint32_t OUR_TEST_PCB_LED_PIN   = PA15;
 
@@ -112,7 +102,7 @@ bool     lastNewFw         = false;   // previous New Firmware Available (edge d
 bool     packageReady      = false;   // Device B has a complete package
 bool     haveSeq           = false;   // lastSeq is valid
 uint8_t  lastSeq           = 0;       // Device B package number (B_STATUS bits 2..7)
-bool     manifestRefresh   = false;   // read the manifest before more firmware (V1.17)
+bool     manifestRefresh   = false;   // read the manifest before more firmware
 bool     halfValid         = false;   // first 64-byte half of a unit kept in RAM
 uint16_t halfBlock         = 0;       // its (even) block index
 uint8_t  halfData[BLOCK_BYTES];
@@ -171,6 +161,8 @@ void printBlockMeaning(uint16_t block, bool half);
 
 // ================================================================ setup and loop
 
+// Start-up: runs once after every reset. Starts the log, finds the running slot, starts the RTC
+// and sleep mode, the radio and the FOTA engine, and continues an unfinished update.
 void setup()
 {
   ourTestPcbOnly_turnOffLedOnPA15();
@@ -345,7 +337,7 @@ size_t buildRequest(const RequestPlan &plan)
   return pos;
 }
 
-// Is this the right answer to our request? (protocol spec sections 3 and 4)
+// Is this the right answer to our request?
 // Checks: first byte 0x11, answer type fits the request, 0..16 app bytes at the end.
 //
 // Result: fixedBytes = length before Device B's app payload, so responsePacket[fixedBytes]
@@ -363,7 +355,7 @@ bool checkResponse(const RequestPlan &plan, size_t &fixedBytes)
   return responseLength >= fixedBytes && responseLength - fixedBytes <= APP_PAYLOAD_MAX_BYTES;
 }
 
-// Use the file bytes of a good answer. The engine only takes complete 128-byte units (FOTA-005).
+// Use the file bytes of a good answer. The engine only takes complete 128-byte units.
 //
 //   APP_RSP               no file bytes, nothing to do
 //   FOTA_REJECT           handleReject()
@@ -408,7 +400,7 @@ void handleFileData(const RequestPlan &plan)
 //   ACCEPTED                      nothing to do, planRequest() asks the engine for the next block
 //   DUPLICATE, REJECTED, PAUSED   unit not stored, the engine decides what comes next
 //   READY_FOR_TRIAL               stop reading. A_STATUS stays "in progress" until the image is
-//                                 installed (M3)
+//                                 installed
 //   FAILED                        stop reading, A_STATUS = failed, wait for a new package
 void submitUnit(uint16_t block, const uint8_t unit[])
 {
@@ -486,7 +478,7 @@ void submitUnit(uint16_t block, const uint8_t unit[])
 
   if (res.code == FOTA_RESULT_READY_FOR_TRIAL)
   {
-    fotaActive = false;              // in-progress stays set until activation (M3)
+    fotaActive = false;              // in-progress stays set until the image is installed
     printProgress(s);
     printSummary("IMAGE COMPLETE AND VERIFIED: READY FOR TRIAL BOOT (installed in M3)");
   }
@@ -514,7 +506,7 @@ void handleReject(uint8_t reason)
     packageReady = false;
     return;
   }
-  // OUT_OF_FILE / ODD_INDEX / CROSSES_REGION: a Device A bug (protocol spec section 7)
+  // OUT_OF_FILE / ODD_INDEX / CROSSES_REGION: Device A asked for a wrong block
   Log.print("      Device B rejected the read, reason "); Log.print(reason); Log.println(": update failed");
   fotaActive = false;
   statusInProgress = false;
@@ -528,7 +520,7 @@ void handleReject(uint8_t reason)
 //   bits 2..7  package number 0..63, +1 for every package stored
 //   Example: 0x97 = number 37, ready, new
 //
-// New package = the flag goes 0 -> 1, or the package number changes (protocol v1 rev 1.1: this
+// New package = the flag goes 0 -> 1, or the package number changes (this
 // catches a replacement while the flag is still set). Only a CHANGE counts, so a flag that
 // stays 1 does not start the update again in every cycle.
 //
@@ -577,7 +569,7 @@ bool handleBStatus(size_t fixedBytes)
 }
 
 // Called once in setup(): a reset clears our RAM variables, so set them again from the engine,
-// which has read its checkpoint from flash (FOTA-008, FOTA-013).
+// which has read its checkpoint from flash.
 //
 //   engine state      A_STATUS      FOTA reads
 //   IDLE              0 idle        no, wait for new firmware
@@ -629,6 +621,7 @@ void eraseCheckpointsForTest()
 
 // ================================================================ log
 
+// Message type as text
 const char *typeName(uint8_t type)
 {
   switch (type)
@@ -644,6 +637,7 @@ const char *typeName(uint8_t type)
   return "?";
 }
 
+// Log lines for one exchange: the request, and the answer or the error
 void printExchange(const RequestPlan &plan, ExchangeResult r, float rssi, float snr, int16_t code)
 {
   bool fota = plan.type != TYPE_APP_REQ;
@@ -717,6 +711,7 @@ void printBlockMeaning(uint16_t block, bool half)
   if (half) Log.print((block % 2) == 0 ? ", 1st half" : ", 2nd half");
 }
 
+// One line with the download progress
 void printProgress(const FotaStatus &s)
 {
   uint32_t seconds = (uint32_t)((rtcNowMs() - fotaStartRtcMs) / 1000);
@@ -727,6 +722,7 @@ void printProgress(const FotaStatus &s)
   Log.print(", late cycles "); Log.println(overrunCount);
 }
 
+// Summary at the end of an update
 void printSummary(const char *verdict)
 {
   FotaStatus s = Fota_GetStatus(&fotaWork);
@@ -771,8 +767,9 @@ void printResetCause()
   RCC->CSR |= RCC_CSR_RMVF;
 }
 
-// ================================================================ helpers (unchanged)
+// ================================================================ helpers
 
+// Turn off the LED on PA15
 void ourTestPcbOnly_turnOffLedOnPA15()
 {
   if (!OUR_TEST_PCB_HAS_LED_ON_PA15) return;
@@ -780,6 +777,7 @@ void ourTestPcbOnly_turnOffLedOnPA15()
   digitalWrite(OUR_TEST_PCB_LED_PIN, LOW);
 }
 
+// Start the serial log (nothing is started when LOG_ENABLED = false)
 void startLog()
 {
   if (!LOG_ENABLED) return;
@@ -801,6 +799,7 @@ bool findSlots()
   return (vtor == FOTA_SLOT_A_ADDR) || (vtor == FOTA_SLOT_B_ADDR);
 }
 
+// Bytes as hex text: 0A 1B 2C ...
 void printHex(const uint8_t bytes[], size_t count)
 {
   for (size_t i = 0; i < count; i++)
@@ -811,6 +810,7 @@ void printHex(const uint8_t bytes[], size_t count)
   }
 }
 
+// Chip state during the last sleep: clock and low-power settings
 void printSleepDiagnostics()
 {
   SleepDiagnostics d = lastSleepDiagnostics();

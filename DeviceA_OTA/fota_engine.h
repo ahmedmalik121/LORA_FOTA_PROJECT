@@ -1,5 +1,5 @@
 /* =====================================================================================
- * fota_engine.h  -  FOTA engine: Fota_SubmitUnit / Fota_GetStatus (V1.19 Section 6)
+ * fota_engine.h  -  FOTA engine: Fota_SubmitUnit / Fota_GetStatus
  *
  * The application owns the LoRa transport. It reads the manifest and firmware from
  * Device B (64- or 128-byte responses), joins 64-byte halves into 128-byte units and
@@ -14,8 +14,7 @@
  * Every result tells the application what to request next (manifest or firmware block).
  *
  * Portable C (C99), no dynamic memory, no global state: all state lives in the
- * FotaWorkArea the caller provides (M2: the Arduino app; M3: a reserved RAM area
- * when the engine moves into the fixed bootloader behind a function table).
+ * FotaWorkArea the caller provides.
  * ===================================================================================== */
 #ifndef FOTA_ENGINE_H
 #define FOTA_ENGINE_H
@@ -46,8 +45,8 @@ typedef enum
   FOTA_STATE_PAUSED          = 3,  /* waiting for energy before a page commit */
   FOTA_STATE_READY_FOR_TRIAL = 4,  /* image complete and verified: the app may reset */
   FOTA_STATE_FAILED          = 5,  /* update failed (see reason); a new manifest restarts */
-  FOTA_STATE_ROLLED_BACK     = 6,  /* M3: trial image not confirmed, old image restored */
-  FOTA_STATE_CONFIRMED       = 7   /* M3: new image confirmed */
+  FOTA_STATE_ROLLED_BACK     = 6,  /* reserved for the bootloader: old image restored */
+  FOTA_STATE_CONFIRMED       = 7   /* reserved for the bootloader: new image confirmed */
 } FotaState;
 
 /* ---- Outcome of one Fota_SubmitUnit() call ---- */

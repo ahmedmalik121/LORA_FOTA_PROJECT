@@ -4,7 +4,7 @@
 #include "block_server.h"
 #include "package_store.h"
 
-// Package number of the last manifest read served (B-FW-011: the flag is cleared only
+// Package number of the last manifest read served (the flag is cleared only
 // by a firmware read that FOLLOWS a manifest read of the current package)
 static bool    manifestReadSeen = false;
 static uint8_t manifestReadSeq  = 0;
@@ -39,7 +39,7 @@ static size_t appendAppPayload(uint8_t response[], size_t position, uint8_t bSta
 }
 
 // May this block be read? Returns 0 if yes, otherwise the reject reason.
-// Rules of the protocol spec section 6, in this order:
+// Rules, in this order:
 //   1. no complete package stored                       -> NO_PACKAGE
 //   2. read goes past the end of the file (3204 blocks) -> OUT_OF_FILE
 //   3. 128-byte read at an odd block                    -> ODD_INDEX
@@ -65,7 +65,7 @@ static uint8_t checkRead(uint8_t requestType, uint16_t blockIndex)
 //   4. FOTA read: checkRead(). Not allowed -> FOTA_REJECT with the reason.
 //   5. Allowed: copy 64 or 128 bytes from file offset block x 64 into the answer.
 //
-// New Firmware flag (B-FW-011): it stays set while the manifest is read. The first FIRMWARE
+// New Firmware flag: it stays set while the manifest is read. The first FIRMWARE
 // read after a manifest read of the CURRENT package clears it, and this same answer already
 // carries the cleared flag.
 //
@@ -115,7 +115,7 @@ size_t handleRequest(const uint8_t request[], size_t requestLength,
     info.aStatus = request[fixedBytes];
   }
   info.shouldReply = true;
-  response[POS_VERSION_DEVICE] = request[POS_VERSION_DEVICE];   // copied (spec section 3)
+  response[POS_VERSION_DEVICE] = request[POS_VERSION_DEVICE];   // copied from the request
 
   // ---- APP_REQ -> APP_RSP ----
   if (info.requestType == TYPE_APP_REQ)
@@ -138,7 +138,7 @@ size_t handleRequest(const uint8_t request[], size_t requestLength,
     return appendAppPayload(response, REJECT_FIXED_BYTES, info.bStatus, bAppData, bAppDataLength);
   }
 
-  // B-FW-011: New Firmware Available stays set through manifest reads and is cleared by
+  // New Firmware Available stays set through manifest reads and is cleared by
   // the first firmware read after a manifest read of the CURRENT package. The response to
   // that read already carries the cleared flag.
   if (isManifestBlock(info.blockIndex))
@@ -171,7 +171,7 @@ void fotaMonitorReset(FotaMonitor &monitor)
   monitor.lastSlot = '-';
 }
 
-// Follow Device A's update from its requests and status bits (WEB-008, WEB-009).
+// Follow Device A's update from its requests and status bits.
 //
 //   Progress = requested firmware block / 1600 blocks. Kept while the update is paused.
 //
@@ -181,14 +181,13 @@ void fotaMonitorReset(FotaMonitor &monitor)
 //   both 0, after a firmware read and "in progress" was seen  SUCCESS
 //   both 0, otherwise                                         IDLE (SUCCESS stays SUCCESS)
 //
-// Note for M2: SUCCESS means "installed and activated", which only comes with M3. If the
-// checkpoints of Device A are erased by hand, its status also goes from 1 to 0, and SUCCESS
-// is shown although nothing was installed.
+// Note: SUCCESS means "installed and activated". If the checkpoints of Device A are erased by
+// hand, its status also goes from 1 to 0, and SUCCESS is shown although nothing was installed.
 void fotaMonitorUpdate(FotaMonitor &monitor, const RequestInfo &info)
 {
   if (!info.shouldReply) return;
 
-  // Progress estimate from the requested firmware block (WEB-008)
+  // Progress estimate from the requested firmware block
   bool isFotaRead = (info.requestType == TYPE_FOTA_REQ_64 || info.requestType == TYPE_FOTA_REQ_128);
   if (isFotaRead && info.responseType != TYPE_FOTA_REJECT && !isManifestBlock(info.blockIndex))
   {
@@ -204,7 +203,7 @@ void fotaMonitorUpdate(FotaMonitor &monitor, const RequestInfo &info)
     monitor.seenFirmwareRequest = true;
   }
 
-  // Device A status bits (WEB-009). A packet without A_STATUS changes nothing.
+  // Device A status bits. A packet without A_STATUS changes nothing.
   if (!info.hasAStatus) return;
   bool inProgress = (info.aStatus & A_STATUS_FOTA_IN_PROGRESS) != 0;
   bool failed     = (info.aStatus & A_STATUS_FOTA_FAILED) != 0;
@@ -218,6 +217,7 @@ void fotaMonitorUpdate(FotaMonitor &monitor, const RequestInfo &info)
   else if (monitor.state != FOTA_VIEW_SUCCESS) monitor.state = FOTA_VIEW_IDLE;
 }
 
+// Update state as text
 const char *fotaViewStateText(FotaViewState state)
 {
   switch (state)

@@ -1,14 +1,14 @@
 /* =====================================================================================
  * fota_engine.c  -  see fota_engine.h
  *
- * CHECKPOINT JOURNAL (0x0800C000, two 2 KiB pages, V1.19 MEM-005 / MEM-012 / FOTA-008)
+ * CHECKPOINT JOURNAL (0x0800C000, two 2 KiB pages)
  *   Each page holds 12 records of 168 bytes, written one after the other. A record is a
  *   complete snapshot, so the latest valid record alone describes the state:
  *     0   magic 0x4B434646 ("FFCK")   4  sequence number (u32, +1 per record)
  *     8   record version (1)          9  target slot (0 = A, 1 = B)
  *     10  staging state (NONE / STAGING / COMPLETE / FAILED)   11  reason
  *     12  committed pages (u16)       14 reserved
- *     16  16 bytes reserved for M3 boot state (pending / confirmed slot, min security)
+ *     16  16 bytes reserved for the boot state of the bootloader
  *     32  the 128-byte manifest of the staged image
  *     160 CRC-32 of bytes 0..159      164 4 zero bytes (pad to 21 double words)
  *   Power safety:
@@ -19,7 +19,7 @@
  *     is erased and used. The page that holds the latest valid record is never erased.
  *   - At start-up the valid record with the highest sequence number wins.
  *
- * PAGE COMMIT (FOTA-005, FOTA-006, ERR-004)
+ * PAGE COMMIT
  *   Units are kept in the RAM page buffer. When it holds 16 units (or the last unit of
  *   the image arrives) the flash page is erased, programmed, read back and compared;
  *   only then a record "committed pages + 1" is written. A power cut before that record
@@ -58,16 +58,19 @@ enum { CK_NONE = 0, CK_STAGING = 1, CK_COMPLETE = 2, CK_FAILED = 3 };
 /* ================================================================ small helpers */
 
 static uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
+/* Read a 32-bit number, low byte first */
 static uint32_t get32(const uint8_t *p)
 {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 static void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+/* Write a 32-bit number, low byte first */
 static void put32(uint8_t *p, uint32_t v)
 {
   p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
 }
 
+/* CRC-32 of a journal record, to find damaged records */
 static uint32_t crc32(const uint8_t *data, uint32_t length)
 {
   uint32_t crc = 0xFFFFFFFFu;
@@ -84,10 +87,12 @@ static uint32_t crc32(const uint8_t *data, uint32_t length)
 static uint32_t slotAddress(uint8_t slot)        { return slot ? FOTA_SLOT_B_ADDR : FOTA_SLOT_A_ADDR; }
 static uint16_t manifestBlock(uint8_t slot)      { return slot ? FOTA_SLOT_B_MANIFEST_BLOCK : FOTA_SLOT_A_MANIFEST_BLOCK; }
 static uint16_t firstFirmwareBlock(uint8_t slot) { return slot ? FOTA_SLOT_B_FIRST_FW_BLOCK : FOTA_SLOT_A_FIRST_FW_BLOCK; }
+/* Flash address of one journal record */
 static uint32_t journalAddress(uint8_t page, int slot)
 {
   return FOTA_JOURNAL_ADDR + (uint32_t)page * FOTA_FLASH_PAGE_BYTES + (uint32_t)slot * FOTA_RECORD_BYTES;
 }
+/* Number of flash pages needed for this many 128-byte units */
 static uint16_t pagesForUnits(uint16_t units)
 {
   return (uint16_t)((units + FOTA_UNITS_PER_PAGE - 1u) / FOTA_UNITS_PER_PAGE);
@@ -96,23 +101,27 @@ static uint16_t pagesForUnits(uint16_t units)
 /* ================================================================ guarded flash access
  * The engine may only change the two journal pages and the target (inactive) slot. */
 
+/* Is the whole address range inside the given area? */
 static int inRange(uint32_t address, uint32_t length, uint32_t start, uint32_t size)
 {
   return address >= start && length <= size && address - start <= size - length;
 }
 
+/* Only the journal and the inactive slot may be changed */
 static int writeAllowed(const FotaWorkArea *w, uint32_t address, uint32_t length)
 {
   return inRange(address, length, FOTA_JOURNAL_ADDR, FOTA_JOURNAL_PAGES * FOTA_FLASH_PAGE_BYTES)
       || inRange(address, length, slotAddress(w->targetSlot), FOTA_SLOT_BYTES);
 }
 
+/* Erase one page, if the address is allowed */
 static int flashErase(const FotaWorkArea *w, uint32_t address)
 {
   if ((address % FOTA_FLASH_PAGE_BYTES) != 0u || !writeAllowed(w, address, FOTA_FLASH_PAGE_BYTES)) return 0;
   return fotaPlatformErasePage(address);
 }
 
+/* Program flash, if the address is allowed */
 static int flashProgram(const FotaWorkArea *w, uint32_t address, const uint8_t *data, uint32_t length)
 {
   if ((address % FOTA_FLASH_WRITE_BYTES) != 0u || (length % FOTA_FLASH_WRITE_BYTES) != 0u) return 0;
@@ -184,7 +193,7 @@ static int findFreeSlot(uint8_t page, int fromSlot)
  *   2. The valid checkpoint with the highest sequence number is the newest.
  *   3. Remember where the next checkpoint will be written.
  *   4. Use it only if it belongs to the current target slot. A checkpoint for slot B means
- *      nothing when the target is slot A (FOTA-008).
+ *      nothing when the target is slot A.
  *
  * Result in w: checkpointState (CK_NONE if nothing usable), committedPages, reason, manifest,
  *              journalSeq, journalPage, journalNextSlot.
@@ -228,7 +237,7 @@ static void journalLoad(FotaWorkArea *w)
   w->journalPage = bestPage;
   w->journalNextSlot = (int16_t)findFreeSlot(bestPage, bestSlot + 1);
 
-  /* A checkpoint is only usable for the current target slot (FOTA-008) */
+  /* A checkpoint is only usable for the current target slot */
   if (w->record[RECORD_POS_TARGET] == w->targetSlot)
   {
     w->checkpointState = w->record[RECORD_POS_STATE];
@@ -252,7 +261,7 @@ static void journalLoad(FotaWorkArea *w)
  *   byte  11        1   reason of a failure (0 = none)
  *   bytes 12..13    2   committed pages = 2 KiB firmware pages safely in the slot
  *   bytes 14..15    2   reserved (zero)
- *   bytes 16..31   16   reserved for the M3 boot state (zero)
+ *   bytes 16..31   16   reserved for the boot state of the bootloader (zero)
  *   bytes 32..159 128   full copy of the manifest (to recognise the same release)
  *   bytes 160..163  4   CRC-32 of bytes 0..159 (finds a damaged checkpoint)
  *   bytes 164..167  4   padding (zero), because flash is written in steps of 8 bytes
@@ -331,7 +340,7 @@ static void failUpdate(FotaWorkArea *w, uint8_t reason, int persist)
   if (persist) (void)journalWrite(w, CK_FAILED, reason);
 }
 
-/* Check the 128-byte manifest before any firmware is accepted (V1.19 Section 4.2).
+/* Check the 128-byte manifest before any firmware is accepted.
  * Returns FOTA_REASON_NONE if it is good, otherwise the reason of the rejection.
  *
  * Order of the checks (fast ones first, the slow signature check last):
@@ -391,7 +400,7 @@ static int stagedImageMatches(const FotaWorkArea *w)
   return memcmp(hash, &w->manifest[FOTA_MANIFEST_POS_SHA256], sizeof(hash)) == 0;
 }
 
-/* Write the RAM page buffer (up to 16 units = 2 KiB) to the inactive slot (FOTA-006).
+/* Write the RAM page buffer (up to 16 units = 2 KiB) to the inactive slot.
  *
  * Called: by submitFirmware() when the buffer has 16 units, or with the last unit of the image.
  *
@@ -432,7 +441,7 @@ static void commitPage(FotaWorkArea *w)
     if (!journalWrite(w, CK_STAGING, FOTA_REASON_NONE)) failUpdate(w, FOTA_REASON_FLASH_ERROR, 0);
     return;
   }
-  /* Last page: check the whole staged image before marking it ready (AUTH-003, FOTA-011) */
+  /* Last page: check the whole staged image before marking it ready */
   if (!stagedImageMatches(w))
   {
     failUpdate(w, FOTA_REASON_IMAGE_HASH, 1);
@@ -483,6 +492,7 @@ static void fillNext(const FotaWorkArea *w, uint8_t *kind, uint8_t *mayRequest, 
   }
 }
 
+/* Fill the result that is returned to the application */
 static FotaResult makeResult(const FotaWorkArea *w, uint8_t code, uint8_t reason)
 {
   FotaResult r;
@@ -528,7 +538,7 @@ static FotaResult submitManifest(FotaWorkArea *w, const uint8_t *unit)
   }
   if (sameAsCheckpoint)
   {
-    /* Same verified manifest: continue from the checkpoint (FOTA-008). Buffered units
+    /* Same verified manifest: continue from the checkpoint. Buffered units
        are still valid only if this session already had the manifest. */
     if (w->state != FOTA_STATE_FIRMWARE_NEEDED && w->state != FOTA_STATE_PAUSED) w->unitsInBuffer = 0;
     useManifest(w);
@@ -650,6 +660,7 @@ uint32_t Fota_Init(FotaWorkArea *work)
   return FOTA_API_VERSION;
 }
 
+/* Give one received block or unit to the engine */
 FotaResult Fota_SubmitUnit(FotaWorkArea *work, uint16_t blockIndex, const uint8_t *unit, uint16_t length)
 {
   if (work->magic != FOTA_WORK_MAGIC)
@@ -665,6 +676,7 @@ FotaResult Fota_SubmitUnit(FotaWorkArea *work, uint16_t blockIndex, const uint8_
   return submitFirmware(work, blockIndex, unit);
 }
 
+/* Current state, progress and the next block that is needed */
 FotaStatus Fota_GetStatus(FotaWorkArea *work)
 {
   FotaStatus s;
@@ -697,6 +709,7 @@ FotaStatus Fota_GetStatus(FotaWorkArea *work)
   return s;
 }
 
+/* State as text */
 const char *Fota_StateText(uint8_t state)
 {
   static const char *const text[] = {
@@ -706,6 +719,7 @@ const char *Fota_StateText(uint8_t state)
   return state < sizeof(text) / sizeof(text[0]) ? text[state] : "?";
 }
 
+/* Result code as text */
 const char *Fota_ResultText(uint8_t code)
 {
   static const char *const text[] = {
@@ -714,6 +728,7 @@ const char *Fota_ResultText(uint8_t code)
   return code < sizeof(text) / sizeof(text[0]) ? text[code] : "?";
 }
 
+/* Failure reason as text */
 const char *Fota_ReasonText(uint8_t reason)
 {
   static const char *const text[] = {

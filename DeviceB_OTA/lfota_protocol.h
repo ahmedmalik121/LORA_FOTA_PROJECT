@@ -1,9 +1,7 @@
 // =====================================================================================
-// lfota_protocol.h  -  LoRa FOTA protocol v1 (Part 1, unencrypted)
+// lfota_protocol.h  -  packets between Device A and Device B
 //
-// Byte-level definitions from "LoRa FOTA protocol specification v1" (draft, 2026-12-21,
-// rev 1.1: package number in B_STATUS bits 2..7),
-// based on client spec V1.19 Section 3, 4.1, 5, 6 and Appendix B.
+// Message types, position of every field, status bits, package addressing and timing.
 //
 // IMPORTANT: Device A and Device B must use IDENTICAL copies of this file.
 // =====================================================================================
@@ -12,11 +10,11 @@
 #include <stddef.h>
 
 // -------------------------------------------------------------------------------------
-// 1. HEADER (spec section 3): every packet starts with 2 bytes
+// 1. HEADER: every packet starts with 2 bytes
 //    byte 0 : version/device = protocol version (high nibble) + Device A number (low nibble)
 //    byte 1 : message type   (bit 7 = 0: A -> B, bit 7 = 1: B -> A)
 // -------------------------------------------------------------------------------------
-const uint8_t  PROTOCOL_VERSION        = 1;     // Part 1, unencrypted
+const uint8_t  PROTOCOL_VERSION        = 1;     // first 4 bits of byte 0
 const uint8_t  DEVICE_A_NUMBER         = 1;     // the one paired Device A
 const uint8_t  VERSION_DEVICE_BYTE     = (uint8_t)((PROTOCOL_VERSION << 4) | DEVICE_A_NUMBER);  // 0x11
 
@@ -32,10 +30,10 @@ const uint8_t  TYPE_FOTA_RSP_64        = 0x82;  // B -> A: 64 file bytes
 const uint8_t  TYPE_FOTA_RSP_128       = 0x83;  // B -> A: 128 file bytes
 const uint8_t  TYPE_FOTA_REJECT        = 0x84;  // B -> A: read refused, reason code follows
 const uint8_t  TYPE_RESPONSE_BIT       = 0x80;  // response type = request type | 0x80
-// 0x10 / 0x90 are reserved for SESSION_INIT / SESSION_CHALLENGE (Part 2)
+// 0x10 / 0x90 are reserved for a later encrypted session set-up
 
 // -------------------------------------------------------------------------------------
-// 2. PACKET LAYOUTS (spec section 4). No length field: application length =
+// 2. PACKET LAYOUTS. No length field: application length =
 //    PHY length - fixed part, and must be 0..16.
 // -------------------------------------------------------------------------------------
 const size_t   APP_PAYLOAD_MAX_BYTES   = 16;
@@ -56,7 +54,7 @@ const size_t   REQUEST_MAX_BYTES       = FOTA_REQ_FIXED_BYTES + APP_PAYLOAD_MAX_
 const size_t   RESPONSE_MAX_BYTES      = FOTA_RSP_128_FIXED_BYTES + APP_PAYLOAD_MAX_BYTES;  // 146
 
 // -------------------------------------------------------------------------------------
-// 3. STATUS BYTE = first application payload byte (spec section 5)
+// 3. STATUS BYTE = first application payload byte
 // -------------------------------------------------------------------------------------
 // Device A -> B (A_STATUS)
 const uint8_t  A_STATUS_FOTA_IN_PROGRESS = 0x01;  // bit 0: update active or paused
@@ -70,7 +68,7 @@ const size_t   STATUS_BYTES              = 1;     // the status byte itself
 const size_t   APP_DATA_MAX_BYTES        = APP_PAYLOAD_MAX_BYTES - STATUS_BYTES;  // 15 free bytes
 
 // -------------------------------------------------------------------------------------
-// 4. PACKAGE ADDRESSING (spec section 6, V1.19 Appendix B.1)
+// 4. PACKAGE ADDRESSING: file offset = 64 x block index
 // -------------------------------------------------------------------------------------
 const uint32_t PACKAGE_BYTES           = 205056;  // exactly, two regions
 const uint32_t REGION_BYTES            = 102528;  // manifest 128 + firmware allocation 102,400
@@ -80,7 +78,7 @@ const uint16_t SLOT_A_MANIFEST_BLOCK   = 0;       // manifest blocks 0, 1
 const uint16_t SLOT_A_FIRST_FW_BLOCK   = 2;
 const uint16_t SLOT_B_MANIFEST_BLOCK   = 1602;    // manifest blocks 1602, 1603
 const uint16_t SLOT_B_FIRST_FW_BLOCK   = 1604;
-const uint16_t MAX_FW_BLOCKS_PER_SLOT  = 1600;    // 100 KiB = 100% for progress (WEB-008)
+const uint16_t MAX_FW_BLOCKS_PER_SLOT  = 1600;    // 100 KiB = 100% for progress
 
 // Reject reason codes (byte 2 of FOTA_REJECT)
 const uint8_t  REJECT_NO_PACKAGE       = 0x01;   // no complete package available
@@ -96,7 +94,7 @@ inline bool isManifestBlock(uint16_t blockIndex)
 }
 
 // -------------------------------------------------------------------------------------
-// 5. TIMING (spec section 7)
+// 5. TIMING
 // -------------------------------------------------------------------------------------
 const uint32_t A_RX_WINDOW_APP_MS      = 40;     // from end of A's request
 const uint32_t A_RX_WINDOW_FOTA_MS     = 100;    // from end of A's request

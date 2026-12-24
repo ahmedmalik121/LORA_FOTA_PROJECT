@@ -1,5 +1,5 @@
 // =====================================================================================
-// radio_link.h  -  Device A radio functions (Wio-E5 custom PCB / STM32WLE5, RadioLib 8.x)
+// radio_link.h  -  Device A radio functions (Wio-E5 / STM32WLE5)
 //
 // This is the only part of Device A that uses RadioLib. Uses low_power.h to sleep
 // while the radio is busy.
@@ -35,8 +35,8 @@ ExchangeResult sendAndWaitForReply(const uint8_t request[], size_t requestLength
                                    uint8_t reply[], size_t replyMaxLength, size_t &replyLength,
                                    uint32_t timeoutMs, float &rssi, float &snr, int16_t &radioErrorCode);
 
-// Details of the last receive when the CPU slept during it (for the log; see -705 note in
-// radio_link.cpp). valid = false when the last exchange did not end in the sleeping RX path.
+// Details of the last receive when the CPU slept during it (for the log; see
+// receiveWhileSleeping() in radio_link.cpp). valid = false when the last exchange did not end in the sleeping RX path.
 struct RadioDiagnostics
 {
   bool     valid;           // the fields below describe the last receive

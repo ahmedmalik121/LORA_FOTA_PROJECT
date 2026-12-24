@@ -1,0 +1,548 @@
+LoRa FOTA PROJECT - CONTEXT FOR A NEW CHAT: START OF MILESTONE 3
+Version 5, written 2026-12-24. Replaces context v4 ("just before M3").
+=====================================================================================
+Labels used in this file:
+  [FACT]     tested on hardware, or read directly from the code / spec
+  [PLAN]     proposal, not built and not decided. Discuss with me before coding.
+  [VERIFY]   must be checked before relying on it
+
+CONTENTS
+  0  What to do first in the new chat      9  M2 test results and numbers
+  1  Who I am / how we work               10  M2 problems found and fixed
+  2  Scope                                11  M2 TROUBLESHOOTING TABLE
+  3  Project history                      12  How to repeat tests / PC tool commands
+  4  Hardware and tools                   13  What was delivered for M2
+  5  Flash map and package                14  M3: requirements
+  6  Protocol                             15  M3: design points and proposed steps
+  7  Code: Device A and FOTA engine       16  M3: test list
+  8  Code: Device B, stub, PC tool        17  Open items
+
+
+0. WHAT TO DO FIRST IN THE NEW CHAT
+-------------------------------------------------------------------------------------
+FILES I ATTACH:
+  1. This file
+  2. LoRa_Firmware_Requirements_V1.19.pdf (client specification)
+  3. The client's kickoff text (its text is NOT in this file; see section 2)
+  4. Zip of my current project folder: DeviceA_OTA, DeviceB_OTA, LoraCare_Boatloader,
+     pc_tool (WITHOUT keys\signing_key.pem), pc_tests, boards.local.txt,
+     micro-ecc-lfota.zip
+  5. lora_ota_M2_documentation_BW.pdf (delivered M2 document)
+  NEVER attach keys\signing_key.pem. If it is ever in a zip: do not open, print or copy it.
+
+THE ASSISTANT SHOULD:
+  a. Read this file, then unzip and look at the real code. My folder is the truth: if this
+     file and the code differ, tell me.
+  b. Check that lfota_protocol.h is identical in DeviceA_OTA and DeviceB_OTA.
+  c. For an M2 problem: go to sections 10 and 11 first.
+  d. For M3: read sections 14 and 15, agree the open design points with me, then build in
+     small steps. Do not write the whole bootloader at once.
+
+
+1. WHO I AM / HOW WE WORK
+-------------------------------------------------------------------------------------
+- Mehboob Ahmed. I build this LoRa FOTA project for a client. Windows PC, Asia/Karachi.
+- Simple English, short replies, step-by-step. Tables are good.
+- Send COMPLETE files or folders, not "delete these lines, add those". If only one file
+  changes, send only that complete file.
+- When explaining code: first show the code chunk, then the explanation below it.
+- Honest status: "ready for bench test" until I have tested it on hardware.
+- Keep usage low: small steps, no long simulations without need.
+- Do NOT ask the client anything for now. Where the spec leaves a detail to the developer:
+  decide, document it, and tell me.
+- CODE STYLE FOR DELIVERY: comments only describe how functions work. No version history,
+  dates, milestone names or spec/requirement numbers in comments. Every function has a
+  short comment. Descriptive helper names.
+- When I ask for comment changes only, do NOT change any code. (On 24 Dec a refactored
+  setup()/loop() was made; I rejected it and kept the old code. Do not bring it back.)
+- CLIENT DOCUMENTS: like the M2 document. No TTL converter or ST-LINK wiring details beyond
+  what is needed, no internal firmware version numbers, no mention of fast bench cycles as
+  a problem, no erase tests, no false SUCCESS screen, original unedited screenshots (not
+  inverted, no transparent background, full width), and "What will be covered in
+  Milestone X" instead of "open items". Text black and white. PDF and .docx.
+- Never fake or edit logs, screenshots or measured numbers.
+
+
+2. SCOPE
+-------------------------------------------------------------------------------------
+RULE: the kickoff text decides ONLY what is out of scope. V1.19 decides everything else
+(flash map, package, protocol rules, behaviour).
+
+OUT OF SCOPE for this project:
+  - link encryption and pairing (spec Part 2)
+  - web interface on Device B
+  - HTTPS download
+  - anti-rollback (blocking older signed firmware). The security-version field exists and
+    is checked against a fixed minimum of 1; there is no protected storage for it.
+
+AGREED WITH THE CLIENT (differs from V1.19):
+  - The Device A APPLICATION stays in Arduino IDE (STM32duino + RadioLib). V1.19 says
+    STM32CubeIDE.
+  - The BOOTLOADER is an STM32CubeIDE project.
+  - We use Wio-E5 (STM32WLE5JC) and ESP32 + SX1262. The client ports it later to
+    RAK3172 and ESP32-C6 + LLCC68.
+
+NOT the same thing: ROLLBACK (trial image does not confirm -> old image starts again) IS in
+scope for M3. ANTI-ROLLBACK (refuse old signed firmware) is not.
+
+
+3. PROJECT HISTORY
+-------------------------------------------------------------------------------------
+M1 (done, documented): two slot builds from Arduino IDE (menu "App flash slot"), jump stub,
+   LoRa link 100/100 exchanges from each slot, 134.58 uA average. First done on
+   NUCLEO-WL55JC1, later moved to my LoraCare V1.0 board with Wio-E5.
+   The M1 document shows an OLD flash map (bootloader 50 KB, NVM 0x0800C800, boot state
+   0x0803F000). It is no longer valid. Use section 5.
+M2 first design ("Option A"): replaced completely after V1.19 (30 Nov 2026) arrived.
+M2 final (21-24 Dec 2026): protocol v1, combined package, FOTA engine, page checkpoints.
+   All hardware tests passed. Client document written. Code comments cleaned.
+   I do not record here whether the client has accepted M2: ask me.
+M3 (now): bootloader, installation, trial/confirm/rollback, app storage, clocks, PKA.
+
+
+4. HARDWARE AND TOOLS
+-------------------------------------------------------------------------------------
+DEVICE A: LoraCare V1.0 board, Wio-E5 (LoRa-E5-HF), STM32WLE5JC, 256 KB flash, 64 KB RAM,
+  TCXO 1.7 V. RF switch PA4/PA5 (idle L,L; RX H,L; TX high power L,H).
+  Serial log: LPUART1, TX = PA2, 115200 baud. SWD: PA13/PA14. LED on PA15.
+  SOS button PB3 (pressed = LOW). LSE 32.768 kHz crystal is used for the RTC.
+  Flash: 2 KiB erase page, 8-byte (64-bit) programming, ECC. A double word damaged by a
+  power cut raises an NMI when it is read.
+DEVICE B: ESP32 DevKit + Semtech SX1262MB2xAS (TCXO 1.7 V, antenna switch power on pin 25
+  HIGH, DIO2 = RF switch), +22 dBm. Opening the Arduino Serial Monitor RESETS the ESP32.
+RADIO: 868 MHz, LoRa SF5, BW 125 kHz, CR 4/5, preamble 8, explicit header, CRC on, sync
+  word 0x12, Device A +14 dBm.
+
+TOOLS: Arduino IDE 2.3.11 | STM32 board package 3.1.0 | esp32 package 3.3.12 |
+  RadioLib 8.0.0 | STM32duino RTC | micro-ecc-lfota (zip) | STM32CubeIDE (1.19.0 in the map
+  file) | STM32CubeProgrammer | Python 3 + cryptography | Tera Term | Nordic PPK2
+
+BUILD DEVICE A: board "LoRa boards" -> "LoRa-E5 mini", Tools -> App flash slot -> Slot A,
+  upload method STM32CubeProgrammer (SWD). CubeProgrammer must be disconnected first.
+  The slot menu comes from boards.local.txt, placed next to boards.txt in
+  %LOCALAPPDATA%\Arduino15\packages\STMicroelectronics\hardware\stm32\<version>\
+  It sets the linker offset, VECT_TAB_OFFSET (SCB->VTOR), upload address and max size.
+CURRENT MEASUREMENT: disconnect serial converter and ST-LINK (they feed the board), set
+  LOG_ENABLED = false, 10 s cycle, full power cycle after flashing.
+
+
+5. FLASH MAP AND PACKAGE  [FACT]
+-------------------------------------------------------------------------------------
+  Bootloader (now: jump stub)        0x08000000 - 0x0800BFFF   48 KiB
+  Boot state + FOTA checkpoints      0x0800C000 - 0x0800CFFF    4 KiB (2 pages)
+  Application slot A                 0x0800D000 - 0x08025FFF  100 KiB
+  Application slot B                 0x08026000 - 0x0803EFFF  100 KiB
+  Application non-volatile storage   0x0803F000 - 0x0803FFFF    4 KiB (2 pages), UNUSED in M2
+The stub linker script already has FLASH LENGTH = 48K. (The comment in the stub's main.c
+still says 50K and mentions 0x0800C800: old text, correct it when that file is replaced.)
+
+PACKAGE: 205,056 bytes = 2 regions of 102,528 bytes (slot A, then slot B).
+  Region = 128-byte manifest + image (zero-padded to a multiple of 128) + zero filler.
+  Addressed in 64-byte blocks. File offset = 64 x block. 3,204 blocks in total.
+  Slot A: manifest blocks 0-1, firmware from block 2.
+  Slot B: manifest blocks 1602-1603, firmware from block 1604.
+  The filler is never requested and is not in the hash.
+
+MANIFEST, 128 bytes, numbers low byte first:
+  0        format, must be 0x02
+  1-2      hardware ID, must be 0x0001
+  3-4      firmware revision (information only)
+  5-6      security version, must be >= 1
+  7-8      number of 128-byte units, 1..800
+  9-12     execution address = slot address
+  13-44    SHA-256 over count x 128 bytes (padding included)
+  45-108   ECDSA P-256 signature r||s over SHA-256(bytes 0..44)
+  109-127  zero, not signed
+Slot A and slot B images of one release have the same revision but DIFFERENT manifests
+(address and hash differ).
+
+SIZES: 1 unit = 128 bytes = 2 blocks. 16 units = one 2 KiB page. Test image = 510 units =
+65,280 bytes = 32 pages.
+
+
+6. PROTOCOL  [FACT]
+-------------------------------------------------------------------------------------
+Device A always starts, one request and one answer per cycle. Device B only answers.
+Byte 0 = 0x11 (protocol 1, device 1). Byte 1 = type:
+  01 APP_REQ            -> 81 APP_RSP
+  02 FOTA_REQ_64  + block (2 bytes) -> 82 + 64 file bytes
+  03 FOTA_REQ_128 + block (even)    -> 83 + 128 file bytes
+  bad read              -> 84 FOTA_REJECT + reason: 01 NO_PACKAGE, 02 OUT_OF_FILE,
+                           03 ODD_INDEX, 04 CROSSES_REGION
+  10/90 are reserved for encryption. Unknown or malformed packets are ignored.
+Then 0..16 application bytes. The first one is the status byte, then up to 15 free bytes
+(now test patterns: A sends A0..AE, B sends 00..0E).
+  A_STATUS: bit 0 in progress, bit 1 failed. 00 = idle or success. 03 is reserved.
+  B_STATUS: bit 0 New Firmware Available, bit 1 Package Ready, bits 2-7 package number
+            (0..63, +1 for every package stored).
+Sizes with full app data: 18 (app), 20 (FOTA request), 82, 146, 19 (reject) bytes.
+
+TIMING: Device A listens 40 ms (app) / 100 ms (FOTA) after its request. Device B starts its
+answer after 5 ms (allowed 3..15). Measured end of answer: 22 / 56 / 90 ms.
+
+RULES:
+  - Lost answer: same request again in the next cycle.
+  - 30 lost FOTA answers in a row -> only one FOTA request every 6 cycles (backoff), the
+    other cycles send APP_REQ. Only a good FOTA answer ends the backoff.
+  - NO_PACKAGE pauses. Any other reject = Device A asked wrongly -> FAILED.
+  - New package for Device A = flag goes 0 -> 1 OR the package number changes. Then it
+    reads the manifest again.
+  - Device B clears the New Firmware flag at the first FIRMWARE read after a manifest read
+    of the current package.
+STATUS OVER ONE UPDATE:
+  nothing new: B 0 / A 00 | stored: 1 / 00 | manifest read: 1 / 01 | first firmware read:
+  0 / 01 | downloading: 0 / 01 | complete (end of M2): 0 / 01 | installed and confirmed
+  (M3): 0 / 00 -> Device B shows SUCCESS | failed: unchanged / 02
+
+
+7. CODE: DEVICE A AND FOTA ENGINE  [FACT]
+-------------------------------------------------------------------------------------
+Folder DeviceA_OTA:
+  DeviceA_OTA.ino               cycle, requests, joining halves, status bits, log
+  fota_engine.c/.h              the FOTA engine (plain C99)
+  fota_config.h                 flash map, manifest positions, limits
+  fota_platform.h               what the engine needs from the device (5 functions)
+  fota_platform_stm32wl.cpp     connects engine to flash driver + second range check
+  flash_driver.h / _stm32wl.cpp HAL erase/program, checked read, NMI handler for ECC errors
+  fota_sha256.c/.h              SHA-256
+  radio_link.*                  RadioLib functions, sleep while receiving
+  low_power.*                   Low-power Sleep at 1 MHz, RTC alarm, RTC time
+  lfota_protocol.h              IDENTICAL copy in DeviceB_OTA
+  ota_public_key.h              public key from "lfota.py keygen"
+
+MAIN LOOP (one cycle): waitForNextCycle -> planRequest -> buildRequest ->
+  sendAndWaitForReply -> checkResponse -> handleBStatus (always before the file bytes) ->
+  handleFileData -> submitUnit -> Fota_SubmitUnit. handleReject for 0x84.
+  statusFromEngine() runs once in setup() and restores the RAM flags after a reset.
+
+SETTINGS at the top of the .ino:
+  CYCLE_PERIOD_MS       200 in the zip of 24 Dec. NORMAL VALUE IS 10000.
+  LOG_ENABLED           true (false when measuring current)
+  START_FRESH_AT_BOOT   false (true = erase checkpoints at every start, tests only)
+  FIRMWARE_READ_SIZE    READ_ALWAYS_128 (or READ_ALWAYS_64, READ_MIXED)
+  MANIFEST_AS_TWO_64    false
+  A_APP_DATA_BYTES      15
+  APP_LOG_EVERY_CYCLES  1 (print every cycle when no update runs)
+  IDLE_MODE             IDLE_LP_SLEEP_1MHZ
+Clock now: 48 MHz (MSI) awake, 1 MHz in Low-power Sleep.
+
+THE ENGINE has three functions and no global variables. All state is in FotaWorkArea
+(about 2.4 KB, owned by the caller):
+  Fota_Init(work)                          after every reset, only reads flash
+  Fota_SubmitUnit(work, block, unit, 128)  manifest or firmware unit
+  Fota_GetStatus(work)                     never writes flash
+States: 0 IDLE, 1 MANIFEST_NEEDED, 2 FIRMWARE_NEEDED, 3 PAUSED, 4 READY_FOR_TRIAL,
+  5 FAILED, 6 ROLLED_BACK and 7 CONFIRMED (6 and 7 are reserved for M3).
+Results: ACCEPTED, DUPLICATE, REJECTED, PAUSED, READY_FOR_TRIAL, FAILED.
+Manifest check order: format, hardware ID, address = inactive slot, unit count, security
+  version, padding, signature (micro-ecc, software).
+Page write: collect 16 units in RAM -> erase, program, read back, compare (2 tries) ->
+  only then save the checkpoint. After the last page: SHA-256 of the image from flash ->
+  checkpoint COMPLETE.
+New manifest: same as the checkpoint -> continue; different -> start from page 0; same and
+  already COMPLETE -> READY at once, no download.
+A refused manifest is only marked FAILED in RAM, the old checkpoint is kept. A wrong image
+  hash is saved as FAILED (still shown after a reset).
+
+CHECKPOINT (journal record), 168 bytes, 12 per page, pages 0x0800C000 and 0x0800C800:
+  0-3 magic "FFCK" (0x4B434646) | 4-7 sequence number | 8 record version 1 | 9 target slot
+  | 10 state (0 none, 1 staging, 2 complete, 3 failed) | 11 reason | 12-13 committed pages
+  | 14-15 zero | 16-31 RESERVED FOR THE M3 BOOT STATE (written as zero now) | 32-159 manifest
+  | 160-163 CRC-32 of bytes 0..159 | 164-167 zero
+  Highest valid sequence number wins. When a page is full, the OTHER page is erased, so the
+  newest valid record is never erased.
+  journalLoad() ignores a record whose target slot is not the current inactive slot.
+
+DEFAULTS WORTH KNOWING: fotaPlatformRunningSlot() reads SCB->VTOR.
+  fotaPlatformEnergyOkForFlash() always returns 1 (no energy measurement on this board).
+
+
+8. CODE: DEVICE B, STUB, PC TOOL  [FACT]
+-------------------------------------------------------------------------------------
+DEVICE B (DeviceB_OTA):
+  DeviceB_OTA.ino     receive, answer, then slow work (NVS, log). No printing or NVS write
+                      before the answer is sent.
+  block_server.*      builds answers, follows Device A's status (FotaMonitor), no radio code
+  package_store.*     package + flags in NVS (keys pkgid, newfw, pkgseq). Fingerprint =
+                      first 8 bytes of SHA-256 of the package = "same file or new?"
+                      It is bookkeeping, not security.
+  radio_link.*        RadioLib functions
+  fw_package.h        the package as a C array (comes from a release folder)
+  Serial commands: n = announce the stored package as new (flag set, number +1),
+  u = simulate an upload (no package), s = status, r = reset counters, h = help.
+  Progress % = requested block / 1600, so a 510-unit image ends at 63 %. Correct behaviour.
+
+JUMP STUB (LoraCare_Boatloader, STM32CubeIDE, only main.c matters): SOS button PB3 held at
+  reset -> slot B, otherwise slot A. Checks stack pointer and reset vector only; if the
+  wanted slot is not plausible it tries the other one; none valid -> sleeps. Restores all
+  registers, clears SysTick/NVIC, sets VTOR, jumps with a small naked function. Runs at
+  MSI 4 MHz. No signature check. Code size about 1.2 KB.
+  THE STUB ALWAYS PREFERS SLOT A. In M2 a finished image in slot B only starts with the
+  button.
+
+PC TOOL (pc_tool\lfota.py): keygen, sign, verify, info, tamper, export-header.
+  tamper modes used: unsigned, manifest, padding, swap-slots, image. Default --slot is B, so
+  when Device A runs from slot B (target A) use --slot A to get a bad slot A image.
+  test_lfota.py = self-test.
+
+PC TESTS (pc_tests, internal, not delivered): fota_engine_sim (flash model with power cuts,
+  63/63 checks), device_a_sim (real sketch + engine + block server, 10/10 scenarios),
+  device_b (block server tests). The separate fota_engine folder has the same code as the
+  copy in DeviceA_OTA (only comments differ). DeviceA_OTA is the master.
+
+
+9. M2 TEST RESULTS AND NUMBERS  [FACT, hardware]
+-------------------------------------------------------------------------------------
+ALL PASSED: complete download 510/510 units | reset during download -> resumes after the last
+  saved page | no package / package back -> pauses and continues | Device B off -> retries,
+  backoff, continues (50 lost answers, nothing skipped) | mixed 128 and 2 x 64 reads with
+  split manifest | running from slot B, update into slot A | new revision -> fresh start |
+  same complete release -> no download | bad packages:
+     bad_unsigned -> SIGNATURE        bad_manifest -> SIGNATURE
+     bad_padding  -> PADDING          bad_slot     -> EXEC_ADDRESS
+     bad_image    -> complete download, then IMAGE_HASH
+NUMBERS:
+  Signature check (micro-ecc, 48 MHz)          240-258 ms (0 ms if the signature is zero)
+  Page commit incl. checkpoint                 27-28 ms
+  Last page + SHA-256 of 65,280 bytes          130-131 ms
+  Current, 10 s cycle, one 128-byte read       227.73 uA average at 2.2 V, 60 s, PPK2
+     (13.66 mC in 60 s, highest peak 50.35 mA). Limit is < 500 uA.
+  Sleep current                                34-40 uA (older measurement)
+  Download time, 510 units                     about 1 h 25 min at 10 s (calculated)
+  Full 100 KiB image                           about 2 h 13 min at 10 s (from the spec)
+
+
+10. M2 PROBLEMS FOUND AND FIXED
+-------------------------------------------------------------------------------------
+- Backoff bug: a good APP_RSP reset the lost-answer counter, so the backoff ended after one
+  cycle. Fixed: only a good FOTA answer resets it. Proven on hardware.
+- APP_LOG_EVERY_CYCLES = 1 printed nothing (cycle % 1 == 1 is never true). Fixed with
+  (cycleNumber - 1) % N != 0.
+- RadioLib -705 after a receive timeout: harmless. The radio status byte still reports the
+  timeout. Treated as "no response".
+- A package replaced while the flag was still set was missed. Fixed with the package number.
+- Device B cleared the New Firmware flag too early. Fixed (section 6).
+KNOWN LOG DETAILS, not bugs in the update (M2 document screenshots show these texts, so tell
+me before changing them):
+- "N units (P pages) already in flash" also counts units that are still in RAM.
+- "units in ... s" in the summary can be misleading after the manifest was read again.
+
+
+11. M2 TROUBLESHOOTING TABLE
+-------------------------------------------------------------------------------------
+Always ask first for: Device A log from the reset on, Device B log of the same time,
+CYCLE_PERIOD_MS, START_FRESH_AT_BOOT, which release folder is loaded.
+
+SYMPTOM / CAUSE AND SOLUTION
+- Good package is refused with SIGNATURE
+    ota_public_key.h in Device A does not belong to the key that signed the package. Copy the
+    right key file, upload A again. Never run keygen again: a new key makes all old packages
+    invalid.
+- Nothing is downloaded, "READY FOR TRIAL" or no reaction
+    The same release is already complete in the checkpoint. Use a new revision, or set
+    START_FRESH_AT_BOOT = true, upload, type n on Device B, then set it back to false.
+- bad_image is not downloaded / verified as good
+    It has the same manifest as correct_image. If that is already complete, nothing is
+    downloaded. Test bad_image BEFORE correct_image. Do not swap them during a download.
+- Download starts again from unit 1 after every reset
+    START_FRESH_AT_BOOT is still true, or no page (16 units) was complete before the reset.
+- "STOP: not running from slot A or slot B"
+    Built without App flash slot, or full flash at 0x08000000 overwrote the stub. Full chip
+    erase, program LoraCare_Boatloader.elf (empty start address), then upload with Slot A.
+- Menu "App flash slot" is missing
+    boards.local.txt not in the right version folder, or Arduino IDE was not restarted.
+- Board starts slot A although slot B is complete
+    Normal in M2. The stub prefers slot A. Hold SOS during reset for slot B.
+- No log from Device A
+    LOG_ENABLED false; wrong port or baud (115200); converter not on PA2; stub or app missing.
+- Many "no response", -705, IRQ flags 0x200
+    Receive timeout. Is Device B on? Boards closer, check antennas. Losses grew when Device A
+    measured below about -92 dBm or SNR below about 5.
+- Error -7
+    CRC error. Repeated automatically in the next cycle.
+- Only every 6th cycle has a FOTA request
+    Backoff after 30 lost answers. Normal. Ends with the first good FOTA answer.
+- Device A stays at "no package"
+    u was typed on Device B. Type n or restart Device B.
+- Device B restarts when the Serial Monitor opens
+    Normal for the ESP32. Flags come back from NVS.
+- Device B does not show a package as NEW after upload
+    Same file as before (same fingerprint). Type n.
+- EXEC_ADDRESS with a normal package
+    Slot A and slot B .bin files were swapped when signing, or both were built for one slot.
+- IMAGE_HASH with a good package
+    Package was changed during the download (same manifest, other data). Load the right one
+    and use START_FRESH_AT_BOOT once or a new revision.
+- FLASH_ERROR
+    Page did not verify after 2 tries. Check supply voltage first.
+- Current too high
+    LOG_ENABLED true, serial converter / ST-LINK connected, no power cycle after debugging
+    (DBGMCU bits), short cycle time.
+- Sketch does not compile: fw_package.h or ota_public_key.h missing
+    Copy them from the release folder / keys folder.
+- Device B shows SUCCESS although nothing was installed
+    Checkpoints of Device A were erased by hand, so its status went from 1 to 0.
+
+
+12. HOW TO REPEAT TESTS / PC TOOL COMMANDS
+-------------------------------------------------------------------------------------
+Run in the pc_tool folder. N = revision number.
+  python lfota.py sign --key keys\signing_key.pem --slot-a slot_test_A.bin --slot-b slot_test_B.bin --hw-id 0x0001 --revision N --security-version 1 --out release_rN\correct_image
+  python lfota.py verify --pub keys\public_key.pem --hw-id 0x0001 --min-security 1 release_rN\correct_image\fota_package_rN.bin
+  python lfota.py info release_rN\correct_image\fota_package_rN.bin
+Bad package (example; same for manifest, padding, swap-slots, image):
+  mkdir release_rN\bad_unsigned
+  python lfota.py tamper --in release_rN\correct_image\fota_package_rN.bin --mode unsigned --out release_rN\bad_unsigned\bad_unsigned.bin
+  python lfota.py export-header --in release_rN\bad_unsigned\bad_unsigned.bin --note "TEST unsigned" --out release_rN\bad_unsigned\fw_package.h
+Load a package: copy its fw_package.h into DeviceB_OTA (replace), upload Device B.
+Test order: bad_unsigned, bad_manifest, bad_padding, bad_slot, bad_image, correct_image.
+Fast download: CYCLE_PERIOD_MS = 1000 (about 9 minutes) or 200 (faster). Back to 10000 after.
+Slot images: build with App flash slot = Slot A, then Slot B, Sketch -> Export Compiled
+Binary, rename to slot_test_A.bin / slot_test_B.bin.
+
+
+13. WHAT WAS DELIVERED FOR M2
+-------------------------------------------------------------------------------------
+- lora_ota_M2_documentation_BW.pdf and .docx (23 pages): how it works, build and flash, test
+  with the delivered release r7, own private key steps, results, current, M3 outlook.
+- DeviceA_OTA.zip and DeviceB_OTA.zip (24 Dec, comments cleaned). Compared with my tested
+  code: only comments changed. Not rebuilt on the boards after that by the assistant.
+- For the client also: LoraCare_Boatloader project, boards.local.txt, micro-ecc-lfota.zip,
+  pc_tool with release_r7 (6 folders). DeviceB_OTA contains the correct r7 package and
+  DeviceA_OTA the matching public key.
+- NOT for the client: private key / keys folder, DeviceA_ProtocolTest, fota_engine folder,
+  pc_tests, README files with history, build folders.
+STILL TO EDIT BY ME before delivery (I may have done it already, check the files):
+  DeviceA_OTA.ino  CYCLE_PERIOD_MS 200 -> 10000
+  DeviceA_OTA.ino  start title contains "M2 v2.4 (V1.19, protocol v1 rev 1.1 ...)"
+  DeviceA_OTA.ino  "READY FOR TRIAL BOOT (installed in M3)"
+  DeviceB_OTA.ino  start title contains "M2 v4.2, protocol v1 rev 1.1"
+  DeviceB_OTA.ino  static_assert text contains "(protocol spec section 7)"
+  pc_tool lfota.py writes "lfota.py 2.0" and "V1.19" into comments of new fw_package.h files
+Promised to the client for M3 (section 9 of the document): bootloader up to 48 KiB that checks
+  signature and SHA-256 before every start; trial start and confirmation; return to the
+  previous firmware; update functions moved into the bootloader; application storage in the
+  4 KiB area; clocks 1 MHz / 8 MHz; hardware signature check (PKA) evaluated at 8 MHz.
+
+
+14. M3: REQUIREMENTS (from V1.19, in short; read the PDF for the exact text)
+-------------------------------------------------------------------------------------
+BOOTLOADER (MEM-001, 002, 010, 011, 013, 014; FOTA-011, 012; ERR-003, 005, 007)
+  - Fixed, never updated over LoRa, target 48 KiB, proven with the map file.
+  - Verifies signature and SHA-256 of the selected image before EVERY start, without
+    trusting the boot-state data. Document how the needed signed information is kept.
+  - Pending / confirmed images, trial boot, confirmation, return to the earlier image.
+  - Unverified code must never run. A power cut at any moment must not prevent the start of
+    a confirmed image.
+FUNCTION TABLE (Section 6)
+  - Versioned table at a documented fixed address, called by both slot applications.
+  - Two functions: Fota_SubmitUnit and Fota_GetStatus. They run during normal application
+    operation and return.
+  - The application owns the radio. The bootloader owns verification, flash writes,
+    checkpoints and boot state.
+  - GetStatus must report also: rolled back, confirmed.
+STATUS (FOTA-013): after successful installation and activation both A_STATUS bits are 0.
+APPLICATION STORAGE (MEM-003, 007, 009): 0x0803F000, two pages, safe against power cuts, own
+  bounded flash functions, survives firmware updates, endurance and recovery tested.
+CLOCKS (PWR-009..015): 1 MHz for ordinary work when awake, 8 MHz for radio, crypto and flash
+  work, Low-power Sleep when idle. Wake sources, timers and UART must keep working.
+PKA (Section 4.2, A1-03): evaluate the hardware ECDSA check at 8 MHz in LDO mode, radio
+  paused. Report: time, current, lowest supply voltage, flash and RAM use.
+CURRENT: < 500 uA average in every 10 s cycle, also for update cycles.
+
+
+15. M3: DESIGN POINTS AND PROPOSED STEPS
+-------------------------------------------------------------------------------------
+POINTS TO DECIDE FIRST (important, found while preparing this file):
+
+ D1. WHERE TO KEEP THE MANIFEST OF THE CONFIRMED IMAGE. The bootloader needs a signed manifest
+     for the image it starts, and for the fallback image. Today a record holds only ONE
+     manifest (of the image being downloaded). A new download would push the manifest of the
+     running image out of the journal. The 16 reserved bytes are too small for a manifest,
+     and a slot has no spare room (an image may use all 100 KiB).
+     [PLAN] New record version with TWO manifests (slot A and slot B) plus boot state. Then
+     about 6 records fit in a page instead of 12. Recalculate flash endurance.
+ D2. FIRST IMAGE AT PRODUCTION / DEVELOPMENT. An application uploaded by SWD has no manifest,
+     and its raw .bin is not padded with zeros to 128 bytes, so the hash would not match
+     (empty flash is 0xFF). A strict bootloader will not start it.
+     [PLAN] lfota.py creates a factory file: padded slot image + a first journal record with
+     the signed manifest. For daily Arduino uploads we need a clear development method that
+     can never be active in the delivered bootloader.
+ D3. journalWrite() clears the whole record first. It must carry over the boot state and the
+     other manifest in every new record.
+ D4. RAM FOR THE ENGINE. The table functions have no work pointer in the spec. [PLAN] The
+     bootloader prepares the work area at every reset in a reserved RAM area that the
+     application linker does not use. Then the application needs no Fota_Init and no pointer.
+     [VERIFY] how to limit the RAM in the STM32duino build (boards.local.txt, maximum data
+     size), and that no engine or micro-ecc code uses .data/.bss of its own.
+ D5. INTERRUPTS DURING CALLS. While the application runs, its own vector table is active. The
+     ECC NMI handler, HAL timing (SysTick) and radio interrupts belong to the application,
+     but flash code will run in the bootloader. Decide how checked reads and timeouts work
+     there. The bootloader should use register-level flash code without HAL_GetTick.
+ D6. TRIAL AND CONFIRM. What must the new application do before it confirms (for example a
+     good answer from Device B)? How many trial starts? What if it hangs: [PLAN] independent
+     watchdog during the trial. [VERIFY] watchdog behaviour in Low-power Sleep. V1.19 names
+     only two functions, so confirmation needs a documented addition to the table.
+ D7. AFTER A SUCCESSFUL UPDATE the roles change: running B, target A. Device B still offers the
+     same release, and the slot A manifest is different. Device A must NOT download the same
+     release again into the other slot. [PLAN] compare the offered revision with the running
+     image's revision.
+ D8. AFTER A ROLLBACK the same bad release must not be installed again and again. Report
+     ROLLED_BACK / failed and wait for a new package.
+ D9. A new download erases the old fallback image page by page. From then until the new image
+     is confirmed there is only one good image. That is normal with two slots; document it.
+D10. FAILED CHECK AT BOOT: mark the checkpoint of a refused slot as failed, so the device does
+     not try it again and does not report "ready".
+D11. SOS BUTTON: it selects slot B in the stub. Decide if the real bootloader keeps any
+     button function. It must never bypass the verification.
+D12. Verification at every start costs time and energy (signature + SHA-256 at the boot clock).
+     Measure it. At 8 MHz it will be clearly slower than the 48 MHz numbers in section 9.
+D13. fotaPlatformRunningSlot() and the range checks must work from inside the bootloader.
+
+PROPOSED STEPS [PLAN], each one tested on hardware before the next:
+  1. Decide D1-D6, short design note (record layout, state diagram, table address).
+  2. Bootloader project: verify image + start confirmed slot. Factory file from lfota.py.
+     Check size in the map file.
+  3. Boot state: pending -> trial -> confirmed / rolled back. Application resets after
+     READY_FOR_TRIAL, confirms, clears its status bits.
+  4. Move engine, SHA-256, micro-ecc and flash code behind the function table. Remove them from
+     the application. Repeat the M2 tests.
+  5. Application storage functions (0x0803F000) + power cut tests.
+  6. Clock policy 1 MHz / 8 MHz. Check RTC, UART, radio SPI, flash wait states. Measure.
+  7. PKA evaluation at 8 MHz, compare with micro-ecc, decide which one stays.
+  8. Full test list, current measurement, M3 client document in the style of M2.
+
+
+16. M3: TEST LIST (relevant V1.19 tests: T-11..T-16, T-18, T-21..T-23)
+-------------------------------------------------------------------------------------
+  - Update A -> B, then B -> A, each with trial, confirmation and SUCCESS on Device B
+  - New image does not confirm / hangs / resets -> old image starts again
+  - Changed byte in a slot -> bootloader refuses it and starts the other valid image
+  - Slot with an unsigned image -> never starts
+  - No valid image in both slots -> defined, safe behaviour
+  - Power cut: during download, page write, checkpoint write, marking pending, first trial
+    start, confirmation, rollback
+  - No repeated download of the installed release; no endless retry of a bad release
+  - Application storage survives an update and power cuts; range checks work
+  - Bootloader size < 48 KiB from the map file; bootloader unchanged after updates
+  - Clocks: 1 MHz / 8 MHz / sleep seen in diagnostics; RTC and radio timing still correct
+  - Signature check time and current at 8 MHz, software and PKA
+  - Current per 10 s cycle < 500 uA: normal, download, page write
+  - All M2 tests again (regression)
+
+
+17. OPEN ITEMS
+-------------------------------------------------------------------------------------
+- Client approval of the protocol document is not recorded.
+- Device A receives Device B much weaker than the other way round (seen on 21-22 Dec:
+  A -80..-101 dBm, B -34..-69 dBm). The link works when the boards are closer. Cause not
+  found (antenna / connector / switch). Internal note, not for client documents.
+- If Device A only needs the manifest (release already complete), Device B's flag stays set,
+  so Device A reads the manifest once more after each of its resets. Cheap and allowed.
+- Energy measurement for the pause function does not exist on this board.
+- Legal radio limits (power, duty cycle) for the final country are not checked. Device B
+  sends with +22 dBm.
+- Backup: signing_key.pem exists only on my PC. Keep a safe copy. Without it no new package
+  can be made for devices that hold this public key.
+=====================================================================================
+END

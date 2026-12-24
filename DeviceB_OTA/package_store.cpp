@@ -1,5 +1,5 @@
 // =====================================================================================
-// package_store.cpp  -  see package_store.h  (ESP32, Arduino-ESP32 core 3.x)
+// package_store.cpp  -  see package_store.h  (ESP32)
 // =====================================================================================
 #include <Arduino.h>
 #include <Preferences.h>
@@ -59,7 +59,7 @@ bool packageStoreBegin()
   sequence = nvs.getUChar(NVS_KEY_SEQ, 0);
   if (newSinceLastStart)
   {
-    // A package Device B has not offered before: advertise it (B-FW-011).
+    // A package Device B has not offered before: advertise it.
     // The very first package keeps number 0; later ones count up.
     if (storedLength == FINGERPRINT_BYTES) sequence = (uint8_t)((sequence + 1) % PACKAGE_SEQ_COUNT);
     nvs.putUChar(NVS_KEY_SEQ, sequence);
@@ -76,6 +76,7 @@ bool packageStoreBegin()
   return true;
 }
 
+// Is a complete package available?
 bool packageIsReady()
 {
   return packageReady;
@@ -87,6 +88,7 @@ void packageCopy(uint32_t offset, uint8_t destination[], size_t length)
   memcpy(destination, &FW_PACKAGE[offset], length);
 }
 
+// Is the package still announced as new?
 bool newFirmwareFlag()
 {
   return newFwAvailable;
@@ -107,16 +109,19 @@ void packageStoreService()
   if (nvsWritePending) saveNewFwFlag();
 }
 
+// Package number (0..63), goes up with every new package
 uint8_t packageSequence()
 {
   return sequence;
 }
 
+// SHA-256 of the package
 const uint8_t *packageFingerprint()
 {
   return fingerprint;
 }
 
+// Was the package new at this start-up?
 bool packageIsNewSinceLastStart()
 {
   return newSinceLastStart;
@@ -125,7 +130,7 @@ bool packageIsNewSinceLastStart()
 // Serial command 'u': as if a new file is being uploaded. No package, flag cleared.
 void simulateReplacementStart()
 {
-  packageReady = false;          // B-FW-009: nothing served while a replacement arrives
+  packageReady = false;          // nothing served while a replacement arrives
   newFwAvailable = false;
   saveNewFwFlag();
 }
@@ -134,7 +139,7 @@ void simulateReplacementStart()
 // number + 1. The file itself stays the same.
 void simulateReplacementDone()
 {
-  packageReady = true;           // B-FW-011: a completed replacement sets the flag again
+  packageReady = true;           // a completed replacement sets the flag again
   newFwAvailable = true;
   sequence = (uint8_t)((sequence + 1) % PACKAGE_SEQ_COUNT);   // a new package number
   nvs.putUChar(NVS_KEY_SEQ, sequence);

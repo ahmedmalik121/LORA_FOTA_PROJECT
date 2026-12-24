@@ -1,5 +1,5 @@
 // =====================================================================================
-// radio_link.cpp  -  see radio_link.h. Pins and radio settings are the same as Milestone 1.
+// radio_link.cpp  -  see radio_link.h
 // =====================================================================================
 #include <Arduino.h>
 #include <SPI.h>
@@ -26,7 +26,7 @@ const uint32_t RF_BANDWIDTH_HZ      = RADIOLIB_UNIT_KILO(125);   // 125 kHz
 const uint8_t  RF_SPREADING_FACTOR  = 5;                         // SF5
 const uint8_t  RF_CODING_RATE_DENOM = 5;                         // CR 4/5
 const uint8_t  RF_SYNC_WORD         = RADIOLIB_LORA_SYNC_WORD_PRIVATE;  // 0x12
-const int8_t   RF_TX_POWER_DBM      = 22;  // bench value from Milestone 1; lower it for the final setup
+const int8_t   RF_TX_POWER_DBM      = 22;  // +22 dBm; adapt it to the final setup and local limits
 const uint16_t RF_PREAMBLE_SYMBOLS  = 8;   // preamble length
 
 // TCXO: SX1262MB2CAS has a TCXO (1.7 V); SX1262MB2DAS has a crystal (use VoltageNone)

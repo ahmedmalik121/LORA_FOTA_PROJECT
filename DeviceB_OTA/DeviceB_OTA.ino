@@ -1,33 +1,28 @@
 // =====================================================================================
-// Device B  -  ESP32 + Semtech SX1262MB2xAS shield  -  LoRa FOTA block server (M2, v4)
+// Device B  -  LoRa FOTA block server (ESP32 + Semtech SX1262 shield)
 //
-// Protocol: "LoRa FOTA protocol specification v1" (Part 1, unencrypted), client spec V1.19.
-// Device B listens all the time and answers each valid Device A request once:
+// Device B listens all the time and answers each valid request of Device A once:
 //   APP_REQ      (0x01) -> APP_RSP      (0x81)
 //   FOTA_REQ_64  (0x02) -> FOTA_RSP_64  (0x82): 64 bytes at file offset 64 x block index
 //   FOTA_REQ_128 (0x03) -> FOTA_RSP_128 (0x83): 128 bytes, even block index
 //   bad FOTA read       -> FOTA_REJECT  (0x84) with a reason code
-// Every response ends with B's application payload: B_STATUS byte (New Firmware Available,
-// Package Ready) + B_APP_DATA_BYTES test bytes. Device B never parses the package.
+// Every answer ends with Device B's application payload: the B_STATUS byte (new firmware
+// available, package ready, package number) + B_APP_DATA_BYTES application bytes.
+// Device B only serves the package file. It never looks inside it.
 //
-// Files in this sketch:
-//   lfota_protocol.h          protocol constants (IDENTICAL copy in Device A)
-//   block_server.h / .cpp     builds responses, follows Device A's FOTA status (no radio)
-//   package_store.h / .cpp    the 205,056-byte package + flags kept in NVS
-//   radio_link.h / .cpp       radio functions (the only part using RadioLib), unchanged
-//   fw_package.h              made by "lfota.py sign": copy it from the release folder
+// Files:
+//   lfota_protocol.h    packet layout, IDENTICAL copy in Device A
+//   block_server.*      builds the answers, follows Device A's update status (no radio)
+//   package_store.*     the firmware package and its flags, kept in NVS
+//   radio_link.*        radio functions (the only part that uses RadioLib)
+//   fw_package.h        the firmware package: copy it from the release folder
 //
-// Serial commands (type a letter + Enter in the Serial Monitor) for bench tests:
-//   n  simulate "new package stored"     -> Package Ready + New Firmware Available set
-//   u  simulate "replacement uploading"  -> package unavailable, FOTA reads get NO_PACKAGE
+// Serial commands (type a letter + Enter in the Serial Monitor):
+//   n  announce the stored package as new
+//   u  simulate a running package upload: no package available
 //   s  print status        r  reset counters        h  help
 //
-// RadioLib 8.x, esp32 core 3.3.x
-// v4 (2026-12-21): rewritten for protocol v1 / manifest 0x02 / combined 205,056-byte package.
-// v4.1 (2026-12-21): package number in B_STATUS bits 2..7; New Firmware Available cleared
-//       only by a firmware read after a manifest read of the current package (B-FW-011).
-// v4.2 (2026-12-23): clearer log text (B_STATUS, A_STATUS, timing limit, Device A state). No change
-//       to the protocol, the timing or the package handling.
+// Library: RadioLib
 // =====================================================================================
 
 #include "lfota_protocol.h"
@@ -102,7 +97,7 @@ void printExchange(const RequestInfo &info, size_t requestLength, size_t respons
 //   1. packageStoreBegin(): is fw_package.h a new package or the same as before the restart?
 //      New -> New Firmware flag set. Same -> flag restored as it was.
 //   2. Start the radio (stop with an error text if it fails).
-//   3. Listen for the first request. Device B never sends anything on its own (SYS-002).
+//   3. Listen for the first request. Device B never sends anything on its own.
 void setup()
 {
   Serial.begin(BAUD_RATE);
@@ -182,7 +177,7 @@ void loop()
   uint32_t sendStartMs = millis();
   int16_t sendResult = sendPacket(responsePacket, responseLength);
   uint32_t sendTimeMs = millis() - sendStartMs;
-  listenAgain();                                   // back to receive at once (RF-004)
+  listenAgain();                                   // back to receive at once
 
   // ---- 4. After the reply: NVS, counters, log ----
   packageStoreService();
@@ -204,12 +199,14 @@ void loop()
 
 // ================================================================ helpers
 
+// Print an error and stop. Device B must be reset after it.
 void stopWithError(const char *what, int16_t code)
 {
   Serial.print(what); Serial.print(" failed, code "); Serial.println(code);
   while (true) delay(HALT_DELAY_MS);
 }
 
+// Put the radio back into receive mode
 void listenAgain()
 {
   int16_t result = startListening();
@@ -219,6 +216,7 @@ void listenAgain()
   }
 }
 
+// Bytes as hex text: 0A 1B 2C ...
 void printHexBytes(const uint8_t bytes[], size_t count)
 {
   for (size_t i = 0; i < count; i++)
@@ -229,6 +227,7 @@ void printHexBytes(const uint8_t bytes[], size_t count)
   }
 }
 
+// Message type as text
 const char *typeName(uint8_t type)
 {
   switch (type)
@@ -244,6 +243,7 @@ const char *typeName(uint8_t type)
   return "UNKNOWN";
 }
 
+// Reject reason as text
 const char *rejectName(uint8_t reason)
 {
   switch (reason)
@@ -256,6 +256,7 @@ const char *rejectName(uint8_t reason)
   return "?";
 }
 
+// One byte as 0x..
 void printHexByte(uint8_t value)
 {
   Serial.print("0x"); if (value < 0x10) Serial.print('0'); Serial.print(value, HEX);
@@ -310,7 +311,7 @@ void printBlockMeaning(uint16_t blockIndex)
 // Print Device A's update state as Device B sees it, the estimated progress and the counters.
 // withBStatus = true also prints Device B's own status byte (start-up and serial commands).
 // The percentage is only an estimate: requested block / 1600 blocks (100 KiB). A 510-unit image
-// therefore ends at about 63 %, not 100 % (WEB-008).
+// therefore ends at about 63 %, not 100 %.
 void printStatus(bool withBStatus)
 {
   uint8_t b = 0;
@@ -346,13 +347,14 @@ void printStatus(bool withBStatus)
   Serial.print(" | late (>100 ms) "); Serial.println(counters.lateResponses);
 }
 
+// List of the serial commands
 void printHelp()
 {
   Serial.println("Commands: n = new package stored, u = replacement uploading (no package),");
   Serial.println("          s = status, r = reset counters, h = help");
 }
 
-// Serial commands for bench tests. Only called while no radio packet is waiting.
+// Serial commands for tests. Only called while no radio packet is waiting.
 //   n  acts as if a new package was stored: flag set, package number + 1, same file.
 //      Device A downloads it only if this release is not already complete there.
 //   u  acts as if a new file is being uploaded: no package, Device A pauses. End it with n.

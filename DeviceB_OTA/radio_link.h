@@ -1,5 +1,5 @@
 // =====================================================================================
-// radio_link.h  -  Device B radio functions (ESP32 + SX1262 shield, RadioLib 8.x)
+// radio_link.h  -  Device B radio functions (ESP32 + SX1262 shield)
 //
 // This is the only part of Device B that uses RadioLib. Every function returns the
 // RadioLib result code: RADIO_OK (0) means success, any other number is an error.

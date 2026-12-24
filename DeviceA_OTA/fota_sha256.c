@@ -17,6 +17,7 @@ static const uint32_t K[64] = {
 
 #define ROTR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
 
+/* Process one 64-byte block */
 static void processBlock(FotaSha256 *ctx, const uint8_t *p)
 {
   uint32_t w[64];
@@ -45,6 +46,7 @@ static void processBlock(FotaSha256 *ctx, const uint8_t *p)
   ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
 }
 
+/* Start a new hash */
 void fotaSha256Start(FotaSha256 *ctx)
 {
   static const uint32_t init[8] = {
@@ -55,6 +57,7 @@ void fotaSha256Start(FotaSha256 *ctx)
   ctx->blockBytes = 0;
 }
 
+/* Add data to the hash (any length) */
 void fotaSha256Add(FotaSha256 *ctx, const uint8_t *data, uint32_t length)
 {
   while (length > 0)
@@ -74,6 +77,7 @@ void fotaSha256Add(FotaSha256 *ctx, const uint8_t *data, uint32_t length)
   }
 }
 
+/* Finish and return the 32-byte hash */
 void fotaSha256Finish(FotaSha256 *ctx, uint8_t hash[32])
 {
   uint64_t bits = ctx->totalBytes * 8u;

@@ -1,11 +1,9 @@
 /* =====================================================================================
  * fota_platform.h  -  what the FOTA engine needs from the device (implemented elsewhere)
  *
- * Device A (M2):   fota_platform_stm32wl.c(pp) in the Arduino app (HAL flash, slot menu)
- * PC simulation:   flash_sim.c (STM32WL flash model with power-cut injection)
- * Bootloader (M3): register-level flash code in the CubeIDE project
+ * Implementation for Device A: fota_platform_stm32wl.cpp
  *
- * The engine checks every address itself before calling these functions (MEM-008):
+ * The engine checks every address itself before calling these functions:
  * it only erases/programs pages of the inactive slot and the two journal pages.
  * ===================================================================================== */
 #ifndef FOTA_PLATFORM_H
@@ -32,7 +30,7 @@ int fotaPlatformRead(uint32_t address, uint8_t *data, uint32_t length);
 uint8_t fotaPlatformRunningSlot(void);
 
 /* 1 if there is enough stored energy for a flash erase + program + verify now.
- * 0 makes the engine pause before a page commit (V1.19 PWR-006, ERR-008). */
+ * 0 makes the engine pause before a page commit. */
 int fotaPlatformEnergyOkForFlash(void);
 
 #ifdef __cplusplus

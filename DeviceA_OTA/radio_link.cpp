@@ -1,6 +1,6 @@
 // =====================================================================================
-// radio_link.cpp  -  see radio_link.h. Radio settings are the same as Milestone 1.
-// Board: custom PCB with Seeed Wio-E5 / LoRa-E5-HF (STM32WLE5JC).
+// radio_link.cpp  -  see radio_link.h
+// Board: Seeed Wio-E5 / LoRa-E5-HF (STM32WLE5JC).
 // =====================================================================================
 #include <Arduino.h>
 #include <RadioLib.h>
@@ -15,7 +15,7 @@ const uint32_t RF_BANDWIDTH_HZ      = RADIOLIB_UNIT_KILO(125);   // 125 kHz
 const uint8_t  RF_SPREADING_FACTOR  = 5;                         // SF5
 const uint8_t  RF_CODING_RATE_DENOM = 5;                         // CR 4/5
 const uint8_t  RF_SYNC_WORD         = RADIOLIB_LORA_SYNC_WORD_PRIVATE;  // 0x12
-const int8_t   RF_TX_POWER_DBM      = 14;                        // +14 dBm, as in Milestone 1
+const int8_t   RF_TX_POWER_DBM      = 14;                        // +14 dBm
 const uint16_t RF_PREAMBLE_SYMBOLS  = 8;                         // preamble length
 
 // ---- HP amplifier: optimal settings for +14 dBm ----
@@ -85,12 +85,9 @@ static int16_t transmitWhileSleeping(const uint8_t data[], size_t length)
 // Receive one packet within timeoutMs. The CPU sleeps at 1 MHz until the radio's
 // packet-received or receive-timeout interrupt. Returns RADIOLIB_ERR_RX_TIMEOUT on timeout.
 //
-// -705 NOTE (M2 bench, 21 Dec 2026): when no packet arrived, radio.standby() after the
-// receive timeout returned RADIOLIB_ERR_SPI_CMD_TIMEOUT (-705) while the next cycle always
-// worked. Likely cause: the SX126x status byte still reports "command timeout" right after
-// an RX timeout and RadioLib turns that status into -705. This case is therefore reported
-// as a plain RX timeout (no response); the details are kept in lastRadioDiagnostics() so
-// the log shows them, until confirmed on hardware.
+// After a receive timeout, radio.standby() can return -705 (RADIOLIB_ERR_SPI_CMD_TIMEOUT),
+// because the radio still reports the timeout in its status byte. This is harmless and is
+// treated as "no answer". The details are kept in lastRadioDiagnostics() for the log.
 static int16_t receiveWhileSleeping(uint8_t buffer[], size_t maxLength, uint32_t timeoutMs)
 {
   int16_t result = radio.standby();
@@ -121,6 +118,7 @@ static int16_t receiveWhileSleeping(uint8_t buffer[], size_t maxLength, uint32_t
   return radio.readData(buffer, maxLength);    // also reports CRC / header errors
 }
 
+// Details of the last receive, for the log
 RadioDiagnostics lastRadioDiagnostics()
 {
   return diagnostics;

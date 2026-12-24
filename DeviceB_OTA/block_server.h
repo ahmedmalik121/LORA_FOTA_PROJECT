@@ -1,8 +1,7 @@
 // =====================================================================================
 // block_server.h  -  Device B protocol logic (no radio, no Serial, no Arduino)
 //
-// handleRequest() looks at one received packet and builds the response, following
-// "LoRa FOTA protocol specification v1" sections 3 to 6 and 8:
+// handleRequest() looks at one received packet and builds the response:
 //   APP_REQ        -> APP_RSP
 //   FOTA_REQ_64    -> FOTA_RSP_64  (64 bytes at file offset 64 x block index) or FOTA_REJECT
 //   FOTA_REQ_128   -> FOTA_RSP_128 (128 bytes, even index)                     or FOTA_REJECT
@@ -10,7 +9,7 @@
 // Device B treats the package as opaque bytes: it never parses a manifest.
 //
 // FotaMonitor turns Device A's two status bits and the requested block index into the
-// state and estimated progress that the web UI will show later (WEB-008, WEB-009).
+// state and estimated progress for the log.
 // =====================================================================================
 #pragma once
 #include <stdint.h>
@@ -44,7 +43,7 @@ size_t handleRequest(const uint8_t request[], size_t requestLength,
                      uint8_t response[], RequestInfo &info);
 
 // -------------------------------------------------------------------------------------
-// Device A FOTA state as Device B sees it (WEB-009)
+// Device A FOTA state as Device B sees it
 // -------------------------------------------------------------------------------------
 enum FotaViewState : uint8_t
 {

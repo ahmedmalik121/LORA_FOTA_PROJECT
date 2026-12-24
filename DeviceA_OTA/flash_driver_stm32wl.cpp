@@ -1,5 +1,5 @@
 // =====================================================================================
-// flash_driver_stm32wl.cpp  -  see flash_driver.h. STM32WLE5 version (STM32duino core HAL).
+// flash_driver_stm32wl.cpp  -  see flash_driver.h (STM32WLE5)
 //
 // Waits: HAL_FLASH_Program() and HAL_FLASHEx_Erase() wait for the flash with a timeout
 // (FLASH_TIMEOUT_VALUE in the HAL, 1000 ms), so no wait here can hang.
@@ -52,6 +52,7 @@ static void clearFlashErrorFlags()
 #endif
 }
 
+// Forget an ECC error that was left from before the reset
 void flashDriverBegin()
 {
   checkedReadActive = false;
@@ -59,6 +60,7 @@ void flashDriverBegin()
   FLASH->ECCR       = FLASH->ECCR;   // clear an ECC error left from before the reset
 }
 
+// Erase one 2 KB page
 bool flashDriverErasePage(uint32_t pageAddress)
 {
   if (HAL_FLASH_Unlock() != HAL_OK) return false;
@@ -75,6 +77,7 @@ bool flashDriverErasePage(uint32_t pageAddress)
   return (result == HAL_OK) && (pageError == ERASE_DONE_NO_ERROR);
 }
 
+// Write 8 bytes to erased flash
 bool flashDriverWriteDoubleWord(uint32_t address, uint64_t value)
 {
   if (HAL_FLASH_Unlock() != HAL_OK) return false;
@@ -84,6 +87,7 @@ bool flashDriverWriteDoubleWord(uint32_t address, uint64_t value)
   return result == HAL_OK;
 }
 
+// Read flash and report an ECC error instead of stopping the chip
 bool flashDriverReadChecked(uint32_t address, uint8_t destination[], size_t length)
 {
   eccErrorSeen      = false;

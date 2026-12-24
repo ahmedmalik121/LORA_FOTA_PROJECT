@@ -3,7 +3,6 @@
 //
 // Low-power Sleep at MSI 1 MHz with the low-power regulator, woken by an RTC alarm
 // (32.768 kHz LSE crystal) or earlier by an interrupt that sets a flag (e.g. the radio).
-// Same method as the Milestone 1 low-power ping-pong sketch.
 // No radio code and no log printing here.
 // =====================================================================================
 #pragma once
