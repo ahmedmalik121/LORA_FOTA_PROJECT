@@ -21,9 +21,10 @@ enum ExchangeResult
 
 // Set up the RF switch and configure the radio (agreed settings), including the optimal
 // HP amplifier settings for +14 dBm. Returns RADIO_OK or a RadioLib error code.
-//   cpuSleepsDuringRadio : true  = while the radio sends / receives, the CPU is in
-//                                  Low-power Sleep @ 1 MHz and wakes on the radio interrupt
-//                          false = blocking RadioLib calls, the CPU polls at 48 MHz
+//   cpuSleepsDuringRadio : true  = the CPU sleeps while the radio works and wakes on the
+//                                  radio interrupt: at 8 MHz while sending (the receiver must
+//                                  start quickly after it), at 1 MHz while receiving
+//                          false = blocking RadioLib calls, the CPU polls at 8 MHz
 int16_t startRadio(bool cpuSleepsDuringRadio);
 
 // Send one request, then wait up to timeoutMs for one reply.
@@ -44,6 +45,7 @@ struct RadioDiagnostics
   uint16_t irqFlags;        // radio IRQ flags read after waking
   int16_t  standbyResult;   // result of radio.standby() after a receive timeout
   uint32_t waitMs;          // time from start of receive to wake-up
+  uint32_t receiverStartUs;    // CPU work from the send-done wake-up until the receiver is on
 };
 RadioDiagnostics lastRadioDiagnostics();
 

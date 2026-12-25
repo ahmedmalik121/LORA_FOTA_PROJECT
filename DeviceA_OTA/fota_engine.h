@@ -6,11 +6,12 @@
  * hands every complete unit to Fota_SubmitUnit(). The engine:
  *   - verifies the manifest (format, hardware ID, execution address = inactive slot,
  *     unit count 1..800, security version, zero padding, ECDSA P-256 signature),
+ *   - adds every accepted unit to the running SHA-256 of the image,
  *   - collects units in a 2 KiB RAM page buffer (16 units), then erases, programs,
  *     reads back and verifies the flash page, then writes a checkpoint
- *     "N pages committed" to a power-safe journal at 0x0800C000,
- *   - after the last page checks SHA-256 of count x 128 bytes against the manifest and
- *     marks the image ready for trial boot.
+ *     "N pages committed" with the SHA-256 state to a power-safe journal at 0x0800C000,
+ *   - after the last page compares the finished SHA-256 (count x 128 bytes) with the
+ *     manifest and marks the image ready for trial boot.
  * Every result tells the application what to request next (manifest or firmware block).
  *
  * Portable C (C99), no dynamic memory, no global state: all state lives in the
@@ -21,6 +22,7 @@
 
 #include <stdint.h>
 #include "fota_config.h"
+#include "fota_sha256.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -111,8 +113,8 @@ typedef struct
 } FotaStatus;
 
 /* ---- Checkpoint journal record (see fota_engine.c) ---- */
-#define FOTA_RECORD_BYTES         168u
-#define FOTA_RECORDS_PER_PAGE     (FOTA_FLASH_PAGE_BYTES / FOTA_RECORD_BYTES)   /* 12 */
+#define FOTA_RECORD_BYTES         200u
+#define FOTA_RECORDS_PER_PAGE     (FOTA_FLASH_PAGE_BYTES / FOTA_RECORD_BYTES)   /* 10 */
 
 /* ---- All engine state: provided by the caller, never touched by anyone else ---- */
 typedef struct
@@ -130,6 +132,8 @@ typedef struct
   uint16_t totalPages;
   uint16_t committedPages;
   uint16_t unitsInBuffer;       /* units in pageBuffer (always the next page) */
+  uint32_t savedHash[8];        /* SHA-256 state after the committed pages */
+  FotaSha256 imageHash;         /* running SHA-256: committed pages + units in pageBuffer */
   uint8_t  manifest[FOTA_MANIFEST_BYTES];   /* verified (or checkpoint) manifest */
   uint8_t  record[FOTA_RECORD_BYTES];       /* journal record scratch */
   uint8_t  pageBuffer[FOTA_FLASH_PAGE_BYTES];

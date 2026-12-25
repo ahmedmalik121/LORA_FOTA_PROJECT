@@ -1,0 +1,57 @@
+# =====================================================================================
+# boards.local.txt  -  LoRa FOTA project: "App flash slot" menu for the STM32duino core
+#
+# Put this file next to boards.txt of the installed STM32 core:
+#   %LOCALAPPDATA%\Arduino15\packages\STMicroelectronics\hardware\stm32\<version>\boards.local.txt
+# then close and reopen Arduino IDE.
+#
+# Flash map (agreed design):
+#   0x08000000  bootloader / jump stub   50 KB
+#   0x0800C800  NVM                       2 KB
+#   0x0800D000  slot A                  100 KB  (offset 0xD000)
+#   0x08026000  slot B                  100 KB  (offset 0x26000)
+#   0x0803F000  boot state                4 KB
+#
+# How it works (STM32duino platform.txt):
+#   build.flash_offset   -> linker origin (LD_FLASH_OFFSET), -DVECT_TAB_OFFSET, and the
+#                           upload address (0x08000000 + offset) for STM32CubeProgrammer
+#   upload.maximum_size  -> LD_MAX_SIZE. The linker script uses
+#                           LENGTH = LD_MAX_SIZE - LD_FLASH_OFFSET, so this value is the
+#                           END offset of the slot (offset + 100 KB), not its size:
+#                             slot A: 0xD000  + 0x19000 = 0x26000 = 155648
+#                             slot B: 0x26000 + 0x19000 = 0x3F000 = 258048
+#                           A build that does not fit in its 100 KB slot fails at link time.
+#                           (Arduino's "Maximum is ... bytes" message shows this end offset.)
+# Upload with "STM32CubeProgrammer (SWD)" writes only the sectors of the slot (no full
+# chip erase), so the stub at 0x08000000 is kept. After upload the programmer starts the
+# chip at 0x08000000, so the stub runs and chooses the slot.
+#
+# This menu is declared after "Board part number", so its values override the part
+# number's full-flash values. "Full flash" keeps the part number's own size.
+# =====================================================================================
+
+menu.appslot=App flash slot
+
+# ---- Nucleo-64 family (Nucleo-WL55JC1, Milestone 1 reference) ----
+Nucleo_64.menu.appslot.full=Full flash at 0x08000000 (no stub)
+Nucleo_64.menu.appslot.full.build.flash_offset=0x0
+
+Nucleo_64.menu.appslot.slotA=Slot A at 0x0800D000 (100 KB)
+Nucleo_64.menu.appslot.slotA.build.flash_offset=0xD000
+Nucleo_64.menu.appslot.slotA.upload.maximum_size=155648
+
+Nucleo_64.menu.appslot.slotB=Slot B at 0x08026000 (100 KB)
+Nucleo_64.menu.appslot.slotB.build.flash_offset=0x26000
+Nucleo_64.menu.appslot.slotB.upload.maximum_size=258048
+
+# ---- LoRa boards family (LoRa-E5 mini = Wio-E5 custom PCB, RAK3172 Module = client) ----
+LoRa.menu.appslot.full=Full flash at 0x08000000 (no stub)
+LoRa.menu.appslot.full.build.flash_offset=0x0
+
+LoRa.menu.appslot.slotA=Slot A at 0x0800D000 (100 KB)
+LoRa.menu.appslot.slotA.build.flash_offset=0xD000
+LoRa.menu.appslot.slotA.upload.maximum_size=155648
+
+LoRa.menu.appslot.slotB=Slot B at 0x08026000 (100 KB)
+LoRa.menu.appslot.slotB.build.flash_offset=0x26000
+LoRa.menu.appslot.slotB.upload.maximum_size=258048

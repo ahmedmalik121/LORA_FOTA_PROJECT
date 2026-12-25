@@ -34,9 +34,11 @@
 #include "low_power.h"
 #include "flash_driver.h"
 #include "fota_engine.h"
+#include "fota_platform.h"
+#include "fota_sha256.h"
 
 // ---- Main settings ----
-const uint32_t CYCLE_PERIOD_MS     = 200;     // time between two requests (10000 = normal; 200 = fast test download)
+const uint32_t CYCLE_PERIOD_MS     = 200;   // time between two requests (10000 = normal; 1000 = fast test download)
 const bool     LOG_ENABLED         = true;    // false when measuring current
 const bool     START_FRESH_AT_BOOT = true;   // true = erase the FOTA checkpoints at start-up (test only)
 
@@ -53,10 +55,16 @@ const size_t   A_APP_DATA_BYTES    = 15;      // free app bytes after A_STATUS (
 // ---- Idle mode ----
 enum IdleMode : uint8_t
 {
-  IDLE_BUSY_WAIT,          // no sleep, CPU at 48 MHz all the time (debug only)
+  IDLE_BUSY_WAIT,          // no sleep, CPU at 8 MHz all the time (debug only)
   IDLE_LP_SLEEP_1MHZ,      // Low-power Sleep @ 1 MHz between requests and during radio work
 };
 const IdleMode IDLE_MODE           = IDLE_LP_SLEEP_1MHZ;
+
+// ---- Current measurement of a SHA-256 over a whole image ----
+// true = after every exchange, hash this many bytes of the running slot in one go. The update
+// itself never does this: it hashes every unit when it arrives. Only to measure time and current.
+const bool     MEASURE_WHOLE_IMAGE_HASH = false;
+const uint32_t MEASURE_HASH_BYTES       = 65280;    // size of the test image (102400 = full slot)
 
 // ---- Other settings ----
 const uint32_t BAUD_RATE              = 115200;
@@ -89,7 +97,7 @@ public:
 NoLogOutput noLogOutput;
 Print &Log = LOG_ENABLED ? static_cast<Print &>(Serial) : static_cast<Print &>(noLogOutput);
 
-// ---- FOTA engine (all its state lives here, about 2.4 KB) ----
+// ---- FOTA engine (all its state lives here, about 2.6 KB) ----
 FotaWorkArea fotaWork;
 
 // ---- Application FOTA state ----
@@ -138,6 +146,11 @@ uint32_t unitsAtStart      = 0;
 void ourTestPcbOnly_turnOffLedOnPA15();
 void startLog();
 bool findSlots();
+void measureWholeImageHash();
+void printReceiverStartTimeOnce();
+void printExtractedUnit(uint16_t block, const uint8_t unit[], const FotaStatus &s, bool isManifest);
+void printRunningImageHash(const FotaStatus &s);
+void printFlashAndCheckpoint(const FotaStatus &s, const FotaResult &res, bool pageWritten, uint32_t tookMs);
 void printHex(const uint8_t bytes[], size_t count);
 void printSleepDiagnostics();
 void putRadioToSleep();
@@ -165,11 +178,12 @@ void printBlockMeaning(uint16_t block, bool half);
 // and sleep mode, the radio and the FOTA engine, and continues an unfinished update.
 void setup()
 {
+  bool awakeClockSet = setClockTo8MHz();              // first: everything below uses this clock
   ourTestPcbOnly_turnOffLedOnPA15();
   startLog();
   Log.println();
   Log.println("================================================================");
-  Log.println("Device A LoRa FOTA, M2 v2.4 (V1.19, protocol v1 rev 1.1, page checkpoints)");
+  Log.println("Device A LoRa FOTA");
   Log.println("================================================================");
   printResetCause();
 
@@ -180,6 +194,7 @@ void setup()
   if (!sleepMode)         Log.println("busy wait (no sleep)");
   else if (lowPowerReady) Log.println("Low-power Sleep @ 1 MHz, RTC alarm wake-up");
   else                    Log.println("WARNING: clock is not MSI, sleeping at full clock");
+  if (!awakeClockSet) Log.println("WARNING: the 8 MHz clock could not be set");
   Log.print("Cycle "); Log.print(CYCLE_PERIOD_MS); Log.print(" ms, firmware reads ");
   Log.print(FIRMWARE_READ_SIZE == READ_ALWAYS_128 ? "128" : FIRMWARE_READ_SIZE == READ_ALWAYS_64 ? "2 x 64" : "mixed 128 / 2 x 64");
   Log.print(", manifest "); Log.println(MANIFEST_AS_TWO_64 ? "2 x 64" : "1 x 128");
@@ -241,6 +256,7 @@ void loop()
                                          rssi, snr, code);
   putRadioToSleep();
   if (plan.type != TYPE_APP_REQ) fotaRequests++;
+  if (MEASURE_WHOLE_IMAGE_HASH) measureWholeImageHash();
 
   size_t fixedBytes = 0;
   bool good = (r == EXCHANGE_OK) && checkResponse(plan, fixedBytes);
@@ -255,6 +271,7 @@ void loop()
   // short app packets can arrive while the long FOTA responses are still lost.
   if (plan.type != TYPE_APP_REQ) missesInARow = 0;
   printExchange(plan, r, rssi, snr, code);
+  printReceiverStartTimeOnce();
   // B_STATUS first: if Device B announces a new package, the file bytes in this response
   // may already come from it, so they are not used (the manifest is read again).
   bool newPackage = handleBStatus(fixedBytes);
@@ -396,6 +413,8 @@ void handleFileData(const RequestPlan &plan)
 
 // Give one 128-byte unit (manifest or firmware) to the engine, print the result and react to it.
 // The real work is the one call Fota_SubmitUnit(); most other lines are log output.
+// The log lines follow the order of the work: received (printExchange), extracted, SHA-256,
+// flash, checkpoint, and last the result of the engine with the progress.
 //
 //   ACCEPTED                      nothing to do, planRequest() asks the engine for the next block
 //   DUPLICATE, REJECTED, PAUSED   unit not stored, the engine decides what comes next
@@ -416,10 +435,15 @@ void submitUnit(uint16_t block, const uint8_t unit[])
   if (isManifest) manifestVerifyMs = tookMs;
   else if (tookMs > slowestSubmitMs) slowestSubmitMs = tookMs;
 
+  printExtractedUnit(block, unit, s, isManifest);
+  bool unitStored = !isManifest && (res.code == FOTA_RESULT_ACCEPTED || res.code == FOTA_RESULT_READY_FOR_TRIAL
+                                    || (res.code == FOTA_RESULT_FAILED && res.reason == FOTA_REASON_IMAGE_HASH));
+  if (unitStored) printRunningImageHash(s);
+  if (unitStored || (!isManifest && res.reason == FOTA_REASON_FLASH_ERROR)) printFlashAndCheckpoint(s, res, pageWritten, tookMs);
+
   Log.print("      engine: "); Log.print(Fota_ResultText(res.code));
   if (res.reason != FOTA_REASON_NONE) { Log.print(" "); Log.print(Fota_ReasonText(res.reason)); }
-  if (!isManifest && (res.code == FOTA_RESULT_ACCEPTED || res.code == FOTA_RESULT_READY_FOR_TRIAL
-                      || (res.code == FOTA_RESULT_FAILED && res.reason == FOTA_REASON_IMAGE_HASH)))
+  if (unitStored)
   {
     uint16_t unitNumber = (uint16_t)((block - firstFirmwareBlockOf(s)) / 2u + 1u);   // counted from 1
     uint16_t inRam = (uint16_t)(s.unitsStored - s.committedPages * FOTA_UNITS_PER_PAGE);
@@ -480,7 +504,7 @@ void submitUnit(uint16_t block, const uint8_t unit[])
   {
     fotaActive = false;              // in-progress stays set until the image is installed
     printProgress(s);
-    printSummary("IMAGE COMPLETE AND VERIFIED: READY FOR TRIAL BOOT (installed in M3)");
+    printSummary("IMAGE COMPLETE AND VERIFIED: READY FOR TRIAL BOOT");
   }
   else if (res.code == FOTA_RESULT_FAILED)
   {
@@ -745,7 +769,7 @@ void printSummary(const char *verdict)
   Log.print(", bad responses "); Log.print(badResponses);
   Log.print(", B rejects "); Log.println(rejectsFromB);
   Log.print("manifest check (incl. ECDSA) "); Log.print(manifestVerifyMs);
-  Log.print(" ms, slowest unit submit (page commit / final hash) "); Log.print(slowestSubmitMs);
+  Log.print(" ms, slowest unit submit (page commit) "); Log.print(slowestSubmitMs);
   Log.print(" ms, late cycles "); Log.println(overrunCount);
   Log.println("================================================================");
 }
@@ -797,6 +821,99 @@ bool findSlots()
   else                               Log.print("UNKNOWN");
   Log.print(" (VTOR 0x"); Log.print(vtor, HEX); Log.println(")");
   return (vtor == FOTA_SLOT_A_ADDR) || (vtor == FOTA_SLOT_B_ADDR);
+}
+
+// Log: which part of the package this unit is, and its first bytes
+void printExtractedUnit(uint16_t block, const uint8_t unit[], const FotaStatus &s, bool isManifest)
+{
+  if (!LOG_ENABLED) return;
+  Log.print("      extracted:  ");
+  if (isManifest) { Log.print("manifest of slot "); Log.print(s.targetSlot ? "B" : "A"); }
+  else            { Log.print("unit "); Log.print((block - firstFirmwareBlockOf(s)) / 2 + 1); }
+  Log.print(" = blocks "); Log.print(block); Log.print(" + "); Log.print(block + 1);
+  Log.print(", 128 bytes: "); printHex(unit, 8); Log.println("...");
+}
+
+// Log: SHA-256 of all units received so far. It is finished on a copy, so the running hash of
+// the engine is not changed. After the last unit the engine has already finished it.
+void printRunningImageHash(const FotaStatus &s)
+{
+  if (!LOG_ENABLED) return;
+  uint8_t hash[32];
+  FotaSha256 copy = fotaWork.imageHash;
+  if (s.committedPages < s.totalPages)
+  {
+    fotaSha256Finish(&copy, hash);
+  }
+  else
+  {
+    for (size_t i = 0; i < sizeof(hash); i++) hash[i] = (uint8_t)(copy.state[i / 4] >> (24 - 8 * (i % 4)));
+  }
+  Log.print("      SHA-256:    units 1.."); Log.print(s.unitsStored); Log.print(" = ");
+  printHex(hash, sizeof(hash)); Log.println();
+}
+
+// Log: page write, compare with the manifest (only after the last page) and checkpoint
+void printFlashAndCheckpoint(const FotaStatus &s, const FotaResult &res, bool pageWritten, uint32_t tookMs)
+{
+  if (!LOG_ENABLED) return;
+  if (res.reason == FOTA_REASON_FLASH_ERROR)
+  {
+    Log.println("      flash:      page or checkpoint could NOT be written");
+    return;
+  }
+  if (!pageWritten)
+  {
+    Log.println("      flash:      no write, the page in RAM is not full");
+    Log.println("      checkpoint: not saved, only after a page write");
+    return;
+  }
+  uint32_t pageAddress = (s.targetSlot ? FOTA_SLOT_B_ADDR : FOTA_SLOT_A_ADDR)
+                       + (uint32_t)(s.committedPages - 1) * FOTA_FLASH_PAGE_BYTES;
+  Log.print("      flash:      page "); Log.print(s.committedPages); Log.print(" at 0x0"); Log.print(pageAddress, HEX);
+  Log.println(" erased, written, read back: OK");
+  if (s.committedPages == s.totalPages)
+  {
+    Log.print("      manifest:   SHA-256     = ");
+    printHex(&fotaWork.manifest[FOTA_MANIFEST_POS_SHA256], 32);
+    Log.println(res.reason == FOTA_REASON_IMAGE_HASH ? "-> DIFFERENT" : "-> SAME");
+  }
+  Log.print("      checkpoint: saved, pages done "); Log.print(s.committedPages); Log.print(" + SHA-256 state");
+  if (res.code == FOTA_RESULT_READY_FOR_TRIAL) Log.print(", image COMPLETE");
+  if (res.code == FOTA_RESULT_FAILED)          Log.print(", image FAILED");
+  Log.print(", record number ");
+  Log.print(fotaWork.journalSeq); Log.print(", flash and checkpoint together "); Log.print(tookMs); Log.println(" ms");
+}
+
+// Current measurement only: SHA-256 over MEASURE_HASH_BYTES of the running slot in one go
+void measureWholeImageHash()
+{
+  uint32_t slotAddress = Fota_GetStatus(&fotaWork).runningSlot ? FOTA_SLOT_B_ADDR : FOTA_SLOT_A_ADDR;
+  uint8_t chunk[BLOCK_BYTES];
+  uint8_t hash[32];
+  FotaSha256 sha;
+  uint32_t startMs = millis();
+  fotaSha256Start(&sha);
+  for (uint32_t done = 0; done < MEASURE_HASH_BYTES; done += BLOCK_BYTES)
+  {
+    fotaPlatformRead(slotAddress + done, chunk, BLOCK_BYTES);
+    fotaSha256Add(&sha, chunk, BLOCK_BYTES);
+  }
+  fotaSha256Finish(&sha, hash);
+  uint32_t tookMs = millis() - startMs;
+  Log.print("MEASURE: SHA-256 over "); Log.print(MEASURE_HASH_BYTES); Log.print(" bytes in one go: ");
+  Log.print(tookMs); Log.print(" ms (first bytes "); printHex(hash, 4); Log.println(")");
+}
+
+// After the first good answer: how long the CPU needs from "request sent" to "receiver on".
+// This must be shorter than the time Device B waits before it answers.
+void printReceiverStartTimeOnce()
+{
+  static bool printed = false;
+  RadioDiagnostics d = lastRadioDiagnostics();
+  if (printed || !d.valid) return;
+  printed = true;
+  Log.print("      radio: receiver on "); Log.print(d.receiverStartUs); Log.println(" us after the request was sent");
 }
 
 // Bytes as hex text: 0A 1B 2C ...

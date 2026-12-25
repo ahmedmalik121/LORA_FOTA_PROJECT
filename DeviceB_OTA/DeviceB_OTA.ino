@@ -42,7 +42,7 @@ const size_t   RX_BUFFER_BYTES       = 256;     // larger than any valid request
 const uint32_t HALT_DELAY_MS         = 1000;
 
 static_assert(REPLY_DELAY_MS >= B_REPLY_DELAY_MIN_MS && REPLY_DELAY_MS <= B_REPLY_DELAY_MAX_MS,
-              "REPLY_DELAY_MS must be 3..15 ms (protocol spec section 7)");
+              "REPLY_DELAY_MS must be 3..15 ms");
 static_assert(B_APP_DATA_BYTES <= APP_DATA_MAX_BYTES, "at most 15 free application bytes");
 
 // ---- Log layout ----
@@ -103,7 +103,7 @@ void setup()
   Serial.begin(BAUD_RATE);
   delay(SERIAL_START_DELAY_MS);
   Serial.println(LINE_DOUBLE);
-  Serial.println("Device B (ESP32 + SX1262) LoRa FOTA block server, M2 v4.2, protocol v1 rev 1.1");
+  Serial.println("Device B (ESP32 + SX1262) LoRa FOTA block server");
   Serial.println(LINE_DOUBLE);
 
   for (size_t i = 0; i < APP_DATA_MAX_BYTES; i++) bAppData[i] = (uint8_t)i;  // test pattern 00 01 02 ...
@@ -130,7 +130,7 @@ void setup()
 //   0. Nothing received: save a pending flag to NVS, look for a serial command.
 //   1. Read the packet. Radio error (e.g. CRC): no answer, listen again.
 //   2. handleRequest() builds the answer. Unknown or malformed packet: no answer.
-//   3. Start the answer REPLY_DELAY_MS (5 ms) after the request, then listen again at once.
+//   3. Start the answer REPLY_DELAY_MS after the request, then listen again at once.
 //   4. Only now the slow work: NVS, counters, log.
 //
 // The complete answer must end within 40 ms (app) or 100 ms (FOTA) after the request, because

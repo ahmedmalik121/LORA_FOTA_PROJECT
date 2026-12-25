@@ -21,6 +21,10 @@ struct SleepDiagnostics
   uint32_t dbgmcuCr;       // debug-in-low-power bits (should be 0)
 };
 
+// Set the system clock to MSI 8 MHz for all work while awake. Call first in setup(), before the
+// log, the radio and startLowPower(). Returns false if the system clock is not MSI.
+bool setClockTo8MHz();
+
 // Start the RTC on the LSE crystal, attach the alarm interrupt, power the flash down
 // during sleep and keep the debug logic out of low-power modes.
 // Returns true if the system clock is MSI, so the 1 MHz switch can be used.

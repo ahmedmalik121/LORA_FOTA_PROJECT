@@ -41,6 +41,7 @@ const RadioLibIrqFlags_t RX_WAKE_IRQ_MASK = (1UL << RADIOLIB_IRQ_RX_DONE) | (1UL
 bool cpuSleepsWhileRadioBusy = false;    // set by startRadio()
 static RadioDiagnostics diagnostics = {};
 volatile bool radioIrqFired  = false;    // set by the radio interrupt
+uint32_t sendDoneUs = 0;                 // micros() after the send-done wake-up
 
 // The radio object built into the STM32WL (created once, never deleted)
 STM32WLx radio = new STM32WLx_Module();
@@ -61,8 +62,24 @@ static void onRadioIrq()
   radioIrqFired = true;
 }
 
-// Send a packet. The CPU sleeps at 1 MHz until the radio's send-done interrupt
-// (the RTC wakes it after the time on air + RADIO_GUARD_MS if the interrupt never comes).
+// Wait for the radio interrupt with the CPU stopped (Sleep), but keep the 8 MHz clock, so the
+// CPU can continue at once. Ends after timeoutMs if the interrupt never comes.
+static void waitForRadioIrqAt8MHz(uint32_t timeoutMs)
+{
+  uint32_t startMs = millis();
+  while (millis() - startMs < timeoutMs)       // the 1 ms tick wakes the CPU for this check
+  {
+    __disable_irq();                           // an interrupt just before the sleep still ends it
+    bool fired = radioIrqFired;
+    if (!fired) HAL_PWR_EnterSLEEPMode(PWR_MAINREGULATOR_ON, PWR_SLEEPENTRY_WFI);
+    __enable_irq();
+    if (fired) return;
+  }
+}
+
+// Send a packet and wait for the radio's send-done interrupt (or the time on air +
+// RADIO_GUARD_MS). The clock stays at 8 MHz here: the answer comes a few milliseconds later,
+// and waking from the 1 MHz sleep would delay the receiver.
 static int16_t transmitWhileSleeping(const uint8_t data[], size_t length)
 {
   // Wake the radio first (blocking transmit() does the same; startTransmit() does not)
@@ -74,8 +91,9 @@ static int16_t transmitWhileSleeping(const uint8_t data[], size_t length)
   if (result != RADIOLIB_ERR_NONE) return result;
 
   uint32_t timeOnAirMs = (uint32_t)(radio.getTimeOnAir(length) / US_PER_MS);
-  lowPowerSleepUntil(rtcNowMs() + timeOnAirMs + RADIO_GUARD_MS, &radioIrqFired);
+  waitForRadioIrqAt8MHz(timeOnAirMs + RADIO_GUARD_MS);
 
+  sendDoneUs = micros();
   bool sendDone = radioIrqFired;
   result = radio.finishTransmit();             // clear the interrupt, radio to standby
   if (!sendDone) return RADIOLIB_ERR_TX_TIMEOUT;
@@ -90,13 +108,12 @@ static int16_t transmitWhileSleeping(const uint8_t data[], size_t length)
 // treated as "no answer". The details are kept in lastRadioDiagnostics() for the log.
 static int16_t receiveWhileSleeping(uint8_t buffer[], size_t maxLength, uint32_t timeoutMs)
 {
-  int16_t result = radio.standby();
-  if (result != RADIOLIB_ERR_NONE) return result;
-
+  // The radio is already in standby after sending
   radioIrqFired = false;
   uint32_t timeoutRaw = radio.calculateRxTimeout((RadioLibTime_t)timeoutMs * US_PER_MS);
-  result = radio.startReceive(timeoutRaw, RADIOLIB_IRQ_RX_DEFAULT_FLAGS, RX_WAKE_IRQ_MASK, 0);
+  int16_t result = radio.startReceive(timeoutRaw, RADIOLIB_IRQ_RX_DEFAULT_FLAGS, RX_WAKE_IRQ_MASK, 0);
   if (result != RADIOLIB_ERR_NONE) return result;
+  diagnostics.receiverStartUs = micros() - sendDoneUs;
 
   uint64_t startRtcMs = rtcNowMs();               // millis() stops while the CPU sleeps
   lowPowerSleepUntil(rtcNowMs() + timeoutMs + RADIO_GUARD_MS, &radioIrqFired);
@@ -154,6 +171,11 @@ int16_t startRadio(bool cpuSleepsDuringRadio)
                                           RADIOLIB_SX126X_PA_CONFIG_SX1262);
     if (result != RADIOLIB_ERR_NONE) return result;
   }
+
+  // Keep the TCXO running between sending and receiving. Otherwise it stops after the request
+  // and has to start again, which delays the receiver. Radio sleep still switches it off.
+  result = radio.setStandbyXOSC(true);
+  if (result != RADIOLIB_ERR_NONE) return result;
 
   // The radio interrupt wakes the CPU from sleep. Only attached when used:
   // the blocking transmit()/receive() calls check the interrupt themselves.

@@ -6,6 +6,7 @@
 #include "low_power.h"
 
 // ---- Settings ----
+const uint32_t AWAKE_MSI_RANGE           = RCC_MSIRANGE_7;  // MSI 8 MHz while awake
 const uint32_t SLEEP_MSI_RANGE           = RCC_MSIRANGE_4;  // MSI 1 MHz (Low-power Sleep needs <= 2 MHz)
 const uint32_t MS_PER_SECOND_LP          = 1000;            // RTC alarm: seconds + milliseconds
 const uint32_t REGULATOR_SWITCH_MAX_LOOPS = 1000;           // bounded wait for the LP regulator flag
@@ -14,7 +15,7 @@ const uint32_t HSI_READY_MAX_LOOPS       = 10000;           // bounded wait for 
 // ---- State ----
 STM32RTC &rtc = STM32RTC::getInstance();
 bool     clockSwitchAllowed = false;   // true if the system clock is MSI (checked at start-up)
-uint32_t fastMsiRange       = 0;       // MSI range at start-up (48 MHz), restored after sleep
+uint32_t fastMsiRange       = 0;       // MSI range while awake (8 MHz), restored after sleep
 volatile bool rtcAlarmFired = false;   // set by the RTC alarm interrupt
 SleepDiagnostics diagnostics = {};     // chip state during the last sleep
 
@@ -35,6 +36,13 @@ static bool setMsiRange(uint32_t msiRange)
   oscillator.MSICalibrationValue = RCC_MSICALIBRATION_DEFAULT;
   oscillator.PLL.PLLState        = RCC_PLL_NONE;
   return HAL_RCC_OscConfig(&oscillator) == HAL_OK;
+}
+
+// Set the clock used while awake. The board package starts the chip with a faster MSI clock.
+bool setClockTo8MHz()
+{
+  if (__HAL_RCC_GET_SYSCLK_SOURCE() != RCC_SYSCLKSOURCE_STATUS_MSI) return false;
+  return setMsiRange(AWAKE_MSI_RANGE);
 }
 
 // Read the clock / regulator / oscillator state from the RCC and PWR registers
@@ -88,7 +96,7 @@ uint64_t rtcNowMs()
 
 // Sleep until wakeRtcMs or until *wakeEarlyFlag becomes true:
 //   1. set the RTC alarm   2. wait for the log, slow down to 1 MHz, low-power regulator
-//   3. sleep               4. back to 48 MHz
+//   3. sleep               4. back to 8 MHz
 void lowPowerSleepUntil(uint64_t wakeRtcMs, volatile bool *wakeEarlyFlag)
 {
   // RTC alarm at the wake-up time (ms resolution): the timeout of this sleep
@@ -107,7 +115,7 @@ void lowPowerSleepUntil(uint64_t wakeRtcMs, volatile bool *wakeEarlyFlag)
                   (__HAL_RCC_GET_SYSCLK_SOURCE() != RCC_SYSCLKSOURCE_STATUS_HSI);
   if (hsiWasOn) CLEAR_BIT(RCC->CR, RCC_CR_HSION);
 
-  // 48 MHz -> 1 MHz, then the low-power regulator
+  // 8 MHz -> 1 MHz, then the low-power regulator
   bool slowClock = clockSwitchAllowed && setMsiRange(SLEEP_MSI_RANGE);
   if (slowClock)
   {
@@ -138,7 +146,7 @@ void lowPowerSleepUntil(uint64_t wakeRtcMs, volatile bool *wakeEarlyFlag)
 
   HAL_ResumeTick();
 
-  // Back to the main regulator and the full clock for the radio, SHA-256 and the log
+  // Back to the main regulator and the awake clock for the radio, SHA-256 and the log
   if (slowClock)
   {
     HAL_PWREx_DisableLowPowerRunMode();

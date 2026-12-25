@@ -77,6 +77,20 @@ void fotaSha256Add(FotaSha256 *ctx, const uint8_t *data, uint32_t length)
   }
 }
 
+/* Copy the state of a running hash. Call only after a multiple of 64 bytes */
+void fotaSha256SaveState(const FotaSha256 *ctx, uint32_t state[8])
+{
+  memcpy(state, ctx->state, sizeof(ctx->state));
+}
+
+/* Continue a hash from a saved state. bytesDone = bytes hashed before the save */
+void fotaSha256ContinueFromState(FotaSha256 *ctx, const uint32_t state[8], uint32_t bytesDone)
+{
+  memcpy(ctx->state, state, sizeof(ctx->state));
+  ctx->totalBytes = bytesDone;
+  ctx->blockBytes = 0;
+}
+
 /* Finish and return the 32-byte hash */
 void fotaSha256Finish(FotaSha256 *ctx, uint8_t hash[32])
 {
